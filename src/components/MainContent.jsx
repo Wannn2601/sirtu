@@ -39,6 +39,7 @@ import SetRTRWPage from "../pages/pengaturan/SetRTRWPage";
 import ClientManagementPage from "../pages/client/ClientManagementPage";
 import PemakaianPage from "../pages/asset/PemakaianPage";
 import StockOpnamePage from "../pages/pelaporan/StockOpnamePage";
+import KirimBerita from "../pages/eoffice/kirimBerita";
 
 const MainContent = () => {
   const location = useLocation();
@@ -218,6 +219,10 @@ const MainContent = () => {
           <Route
             path="/eoffice-pak-rt/reward"
             element={<RewardSadarIWPage />}
+          />
+          <Route
+            path="/eoffice-pak-rt/kirim-berita"
+            element={<KirimBerita />} 
           />
 
           {/* Bendahara routes */}

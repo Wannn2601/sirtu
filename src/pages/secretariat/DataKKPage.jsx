@@ -507,11 +507,11 @@ const DataKKPage = () => {
 
   const sortedData = [...filteredData]
     .sort((a, b) =>
-      (a.nama_kepala_keluarga || "")
+      (a.alamat || "")
         .trim()
         .toLowerCase()
         .localeCompare(
-          (b.nama_kepala_keluarga || "").trim().toLowerCase(),
+          (b.alamat || "").trim().toLowerCase(),
           "id"
         )
     )
