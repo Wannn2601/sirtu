@@ -24,6 +24,8 @@ import autoTable from "jspdf-autotable";
 import { firestoreService } from "../../services/firebase";
 import { useAppState } from "../../contexts/AppContext";
 
+const toUpperNama = (val) => String(val || "").toUpperCase();
+
 const DataKKPage = () => {
   const { state } = useAppState();
 
@@ -182,15 +184,16 @@ const DataKKPage = () => {
   };
 
   const handleAddressSelection = (housing) => {
+    const pemilikUpper = toUpperNama(housing.pemilik);
     setFormData((prev) => ({
       ...prev,
       alamat: housing.alamat,
       no_rumah: housing.nomor_rumah,
-      nama_kepala_keluarga: housing.pemilik,
+      nama_kepala_keluarga: pemilikUpper,
     }));
     setShowAddressDropdown(false);
     setAddressSearchTerm("");
-    setNamaKepala(housing.pemilik || "");
+    setNamaKepala(pemilikUpper);
   };
 
   const handleSendHousingDummyData = async () => {
@@ -337,11 +340,15 @@ const DataKKPage = () => {
         return;
       }
 
+      const finalNamaKepala = toUpperNama(
+        namaKepala || formData.nama_kepala_keluarga
+      );
+
       const now = new Date();
       const basePayload = {
         nomor_kk: formData.nomor_kk,
         no_hp: formData.no_hp || "",
-        nama_kepala_keluarga: namaKepala,
+        nama_kepala_keluarga: finalNamaKepala,
         alamat: formData.alamat,
         blok_hunian: formData.lokasi_hunian,
         no_rumah: formData.no_rumah,
@@ -420,8 +427,9 @@ const DataKKPage = () => {
   };
 
   const handleEdit = (kk) => {
+    const upperNama = toUpperNama(kk.nama_kepala_keluarga);
     setEditingKK(kk);
-    setNamaKepala(kk.nama_kepala_keluarga || "");
+    setNamaKepala(upperNama);
     setNewImage(null);
     setNewContractImage(null);
     setFormData({
@@ -429,7 +437,7 @@ const DataKKPage = () => {
       alamat: kk.alamat || "",
       no_rumah: kk.no_rumah || "",
       status_kk: kk.status_kk || "",
-      nama_kepala_keluarga: kk.nama_kepala_keluarga || "",
+      nama_kepala_keluarga: upperNama,
       nomor_kk: kk.nomor_kk || "",
       no_hp: kk.no_hp || "",
       tanggal_terbit: kk.tanggal_terbit || new Date().toISOString().split("T")[0],
@@ -511,7 +519,6 @@ const DataKKPage = () => {
     );
   });
 
-  // Urutkan utama berdasarkan Blok Hunian lalu Nomor Rumah, lalu sorting kolom opsional
   const sortedData = [...filteredData].sort((a, b) => {
     const blokA = String(a.blok_hunian || "").trim();
     const blokB = String(b.blok_hunian || "").trim();
@@ -559,7 +566,6 @@ const DataKKPage = () => {
     }));
   };
 
-  // Ringkasan jumlah berdasarkan data yang difilter (atau keseluruhan sesuai statusFilter)
   const totalTerdaftar = sortedData.length;
   const totalTetap = sortedData.filter(
     (kk) => String(kk.status_kk || "").trim().toLowerCase() === "tetap"
@@ -582,10 +588,8 @@ const DataKKPage = () => {
       second: "2-digit",
     });
 
-    const rt =
-      sortedData[0]?.rt || userData?.RT || userData?.rt || "-";
-    const rw =
-      sortedData[0]?.rw || userData?.RW || userData?.rw || "-";
+    const rt = sortedData[0]?.rt || userData?.RT || userData?.rt || "-";
+    const rw = sortedData[0]?.rw || userData?.RW || userData?.rw || "-";
     const kelurahan = (
       sortedData[0]?.kelurahan ||
       userData?.Kelurahan ||
@@ -686,7 +690,11 @@ const DataKKPage = () => {
 
   const handleDownloadPDF = () => {
     const meta = getReportMeta();
-    const docPdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+    const docPdf = new jsPDF({
+      orientation: "landscape",
+      unit: "mm",
+      format: "a4",
+    });
 
     docPdf.setFontSize(13);
     docPdf.setFont("helvetica", "bold");
@@ -843,15 +851,6 @@ const DataKKPage = () => {
                 <FileText className="w-4 h-4" />
                 Download PDF
               </button>
-              {/* <button
-                type="button"
-                onClick={handleSendHousingDummyData}
-                disabled={loading}
-                className="flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:opacity-50"
-              >
-                <Upload className="w-4 h-4" />
-                Data Hunian Dummy
-              </button> */}
               <button
                 type="button"
                 onClick={() => {
@@ -1490,8 +1489,15 @@ const DataKKPage = () => {
                     required
                     type="text"
                     value={namaKepala}
-                    onChange={(e) => setNamaKepala(e.target.value)}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    onChange={(e) => {
+                      const upperVal = toUpperNama(e.target.value);
+                      setNamaKepala(upperVal);
+                      setFormData((prev) => ({
+                        ...prev,
+                        nama_kepala_keluarga: upperVal,
+                      }));
+                    }}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 placeholder:normal-case"
                     placeholder="Masukkan nama kepala keluarga"
                   />
                 </div>
@@ -1900,13 +1906,14 @@ const DataKKPage = () => {
                     type="text"
                     value={namaKepala}
                     onChange={(e) => {
-                      setNamaKepala(e.target.value);
+                      const upperVal = toUpperNama(e.target.value);
+                      setNamaKepala(upperVal);
                       setFormData((prev) => ({
                         ...prev,
-                        nama_kepala_keluarga: e.target.value,
+                        nama_kepala_keluarga: upperVal,
                       }));
                     }}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 placeholder:normal-case"
                     placeholder="Masukkan nama kepala keluarga"
                   />
                 </div>

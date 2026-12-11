@@ -21,8 +21,29 @@ const FONNTE_TOKEN = "LJTNJ3gWQKY8k9E8ZiLB";
 const MAX_CHARS = 200;
 const PAGE_SIZE_OPTIONS = [10, 20, 25, 50];
 
-const getKkKey = (kk, fallbackIdx = 0) =>
-  String(kk?.id ?? kk?.id_kk ?? kk?.nomor_kk ?? `idx-${fallbackIdx}`);
+// Key unik stabil berdasarkan data KK (tidak bergantung pada index filter/halaman)
+const getKkKey = (kk) => {
+  if (kk?.id !== undefined && kk?.id !== null && String(kk.id).trim() !== "") {
+    return `id:${String(kk.id).trim()}`;
+  }
+  if (
+    kk?.id_kk !== undefined &&
+    kk?.id_kk !== null &&
+    String(kk.id_kk).trim() !== ""
+  ) {
+    return `id_kk:${String(kk.id_kk).trim()}`;
+  }
+  if (
+    kk?.nomor_kk !== undefined &&
+    kk?.nomor_kk !== null &&
+    String(kk.nomor_kk).trim() !== ""
+  ) {
+    return `nomor_kk:${String(kk.nomor_kk).trim()}`;
+  }
+  return `fallback:${String(kk?.nama_kepala_keluarga || "").trim()}-${String(
+    kk?.blok_hunian || ""
+  ).trim()}-${String(kk?.no_rumah || "").trim()}`;
+};
 
 const sortByBlokAndNoRumah = (a, b) => {
   const blokA = String(a?.blok_hunian || "").trim();
@@ -135,7 +156,7 @@ const KirimBerita = () => {
   const [filterKotaKab, setFilterKotaKab] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
 
-  // Checklist pilihan warga (array of kkKey)
+  // Checklist pilihan warga (persisten lintas search)
   const [selectedKkKeys, setSelectedKkKeys] = useState([]);
 
   // Pagination Tabel Warga KK
@@ -186,10 +207,17 @@ const KirimBerita = () => {
     }
   };
 
-  // Reset halaman ke 1 saat filter atau ukuran halaman berubah
+  // Hanya reset nomor halaman saat filter/pencarian berubah; JANGAN hapus selectedKkKeys
   useEffect(() => {
     setKkCurrentPage(1);
-  }, [filterRt, filterRw, filterKelurahan, filterKotaKab, searchTerm, kkPageSize]);
+  }, [
+    filterRt,
+    filterRw,
+    filterKelurahan,
+    filterKotaKab,
+    searchTerm,
+    kkPageSize,
+  ]);
 
   useEffect(() => {
     setBeritaCurrentPage(1);
@@ -267,12 +295,6 @@ const KirimBerita = () => {
       .sort(sortByBlokAndNoRumah);
   }, [kkList, filterRt, filterRw, filterKelurahan, filterKotaKab, searchTerm]);
 
-  // Bersihkan checklist yang sudah tidak ada di daftar terfilter
-  useEffect(() => {
-    const validKeys = new Set(filteredKkList.map((kk, idx) => getKkKey(kk, idx)));
-    setSelectedKkKeys((prev) => prev.filter((key) => validKeys.has(key)));
-  }, [filteredKkList]);
-
   // Judul dinamis Daftar Kepala Keluarga sesuai filter
   const daftarKkTitle = useMemo(() => {
     const rtLabel = filterRt ? filterRt : "Semua";
@@ -295,29 +317,31 @@ const KirimBerita = () => {
     return sortedBeritaList.slice(start, start + beritaPageSize);
   }, [sortedBeritaList, beritaCurrentPage, beritaPageSize]);
 
-  // Daftar warga yang di-checklist (terurut A-Z by blok & no rumah)
+  // Ambil seluruh warga yang di-checklist dari master kkList (tidak hilang saat search)
   const checkedWargaList = useMemo(() => {
     const selectedSet = new Set(selectedKkKeys);
-    return filteredKkList.filter((kk, idx) =>
-      selectedSet.has(getKkKey(kk, idx))
-    );
-  }, [filteredKkList, selectedKkKeys]);
+    return kkList
+      .filter((kk) => selectedSet.has(getKkKey(kk)))
+      .sort(sortByBlokAndNoRumah);
+  }, [kkList, selectedKkKeys]);
 
-  const isAllFilteredSelected =
-    filteredKkList.length > 0 && checkedWargaList.length === filteredKkList.length;
+  // Status checkbox header: apakah semua baris pada hasil filter saat ini sudah tercentang
+  const isAllFilteredSelected = useMemo(() => {
+    if (filteredKkList.length === 0) return false;
+    const selectedSet = new Set(selectedKkKeys);
+    return filteredKkList.every((kk) => selectedSet.has(getKkKey(kk)));
+  }, [filteredKkList, selectedKkKeys]);
 
   const selectedWarga = useMemo(() => {
     if (checkedWargaList.length === 1) {
       return checkedWargaList[0];
     }
     return (
-      filteredKkList.find(
-        (item, idx) =>
-          (item.id || item.id_kk)?.toString() === selectedKkId?.toString() ||
-          getKkKey(item, idx) === selectedKkId?.toString()
-      ) || checkedWargaList[0] || null
+      checkedWargaList.find((item) => getKkKey(item) === selectedKkId) ||
+      checkedWargaList[0] ||
+      null
     );
-  }, [checkedWargaList, filteredKkList, selectedKkId]);
+  }, [checkedWargaList, selectedKkId]);
 
   const handleToggleSelectRow = (key) => {
     setSelectedKkKeys((prev) =>
@@ -325,11 +349,14 @@ const KirimBerita = () => {
     );
   };
 
+  // Toggle pilih semua khusus item yang sedang tampil di filter tanpa menghapus centang di luar filter
   const handleToggleSelectAll = () => {
+    const filteredKeys = filteredKkList.map((kk) => getKkKey(kk));
     if (isAllFilteredSelected) {
-      setSelectedKkKeys([]);
+      const filteredSet = new Set(filteredKeys);
+      setSelectedKkKeys((prev) => prev.filter((k) => !filteredSet.has(k)));
     } else {
-      setSelectedKkKeys(filteredKkList.map((kk, idx) => getKkKey(kk, idx)));
+      setSelectedKkKeys((prev) => Array.from(new Set([...prev, ...filteredKeys])));
     }
   };
 
@@ -393,19 +420,18 @@ const KirimBerita = () => {
       Swal.fire({
         icon: "warning",
         title: "Belum Ada Data Dipilih",
-        text: "Silakan centang minimal satu warga atau pilih semua warga terlebih dahulu.",
+        text: "Silakan centang minimal satu warga terlebih dahulu.",
       });
       return;
     }
 
-    if (isAllFilteredSelected) {
+    // 1 data dicentang = Individu; lebih dari 1 data dicentang = Siaran
+    if (checkedWargaList.length === 1) {
+      setModeKirim("individu");
+      setSelectedKkId(getKkKey(checkedWargaList[0]));
+    } else {
       setModeKirim("siaran");
       setSelectedKkId("");
-    } else {
-      setModeKirim("individu");
-      const firstChecked = checkedWargaList[0];
-      const firstIdx = filteredKkList.indexOf(firstChecked);
-      setSelectedKkId(getKkKey(firstChecked, firstIdx));
     }
 
     setPesan("");
@@ -440,46 +466,33 @@ const KirimBerita = () => {
       return;
     }
 
-    if (modeKirim === "individu") {
-      const targets =
-        checkedWargaList.length > 0
-          ? checkedWargaList
-          : selectedWarga
-          ? [selectedWarga]
-          : [];
+    const targets =
+      checkedWargaList.length > 0
+        ? checkedWargaList
+        : selectedWarga
+        ? [selectedWarga]
+        : [];
 
-      if (targets.length === 0) {
-        Swal.fire({
-          icon: "warning",
-          title: "Pilih Warga",
-          text: "Silakan pilih nama warga tujuan terlebih dahulu.",
-        });
-        return;
-      }
+    if (targets.length === 0) {
+      Swal.fire({
+        icon: "warning",
+        title: "Pilih Warga",
+        text: "Silakan centang warga tujuan terlebih dahulu.",
+      });
+      return;
+    }
 
-      const validTargets = targets.filter((w) =>
-        Boolean(formatPhoneForFonnte(w.no_hp))
-      );
-      if (validTargets.length === 0) {
-        Swal.fire({
-          icon: "error",
-          title: "No. WA Tidak Tersedia",
-          text: "Warga terpilih belum memiliki nomor HP yang valid.",
-        });
-        return;
-      }
-    } else {
-      const recipients = filteredKkList.filter((w) =>
-        Boolean(formatPhoneForFonnte(w.no_hp))
-      );
-      if (recipients.length === 0) {
-        Swal.fire({
-          icon: "warning",
-          title: "Tidak Ada Penerima",
-          text: "Tidak ada warga dengan nomor HP valid pada filter wilayah saat ini.",
-        });
-        return;
-      }
+    const validTargets = targets.filter((w) =>
+      Boolean(formatPhoneForFonnte(w.no_hp))
+    );
+
+    if (validTargets.length === 0) {
+      Swal.fire({
+        icon: "error",
+        title: "No. WA Tidak Tersedia",
+        text: "Warga yang dipilih belum memiliki nomor HP yang valid.",
+      });
+      return;
     }
 
     setModalStep("confirm");
@@ -490,19 +503,19 @@ const KirimBerita = () => {
     setSending(true);
 
     try {
-      if (modeKirim === "individu") {
-        const targets = (
-          checkedWargaList.length > 0
-            ? checkedWargaList
-            : selectedWarga
-            ? [selectedWarga]
-            : []
-        ).filter((w) => Boolean(formatPhoneForFonnte(w.no_hp)));
+      const validTargets = (
+        checkedWargaList.length > 0
+          ? checkedWargaList
+          : selectedWarga
+          ? [selectedWarga]
+          : []
+      ).filter((w) => Boolean(formatPhoneForFonnte(w.no_hp)));
 
+      if (modeKirim === "individu") {
         let suksesCount = 0;
         let gagalCount = 0;
 
-        for (const warga of targets) {
+        for (const warga of validTargets) {
           const formattedText = buildFormattedMessage(
             "individu",
             warga,
@@ -544,22 +557,18 @@ const KirimBerita = () => {
           title:
             gagalCount === 0 ? "Pesan Terkirim!" : "Selesai dengan Catatan",
           text:
-            targets.length === 1
-              ? waStatusTextSingle(suksesCount, targets[0])
-              : `Pesan individu terkirim ke ${suksesCount} dari ${targets.length} warga terpilih${
+            validTargets.length === 1
+              ? waStatusTextSingle(suksesCount, validTargets[0])
+              : `Pesan individu terkirim ke ${suksesCount} dari ${validTargets.length} warga terpilih${
                   gagalCount > 0 ? ` (${gagalCount} gagal)` : ""
                 } dan dicatat ke Berita.`,
         });
       } else {
-        const recipients = filteredKkList.filter((w) =>
-          Boolean(formatPhoneForFonnte(w.no_hp))
-        );
-
         let suksesCount = 0;
         let gagalCount = 0;
         const detailPengiriman = [];
 
-        for (const warga of recipients) {
+        for (const warga of validTargets) {
           const formattedText = buildFormattedMessage(
             "siaran",
             warga,
@@ -579,7 +588,7 @@ const KirimBerita = () => {
           });
         }
 
-        const sampleWarga = recipients[0] || {};
+        const sampleWarga = validTargets[0] || {};
         const sampleMessage = buildFormattedMessage(
           "siaran",
           sampleWarga,
@@ -588,9 +597,12 @@ const KirimBerita = () => {
 
         const beritaPayload = {
           tipe_pengiriman: "siaran",
-          nama_warga: "Seluruh Warga",
-          no_hp: recipients.map((r) => r.no_hp).join(", "),
-          total_penerima: recipients.length,
+          nama_warga:
+            validTargets.length === kkList.length
+              ? "Seluruh Warga"
+              : `${validTargets.length} Warga Terpilih`,
+          no_hp: validTargets.map((r) => r.no_hp).join(", "),
+          total_penerima: validTargets.length,
           sukses_count: suksesCount,
           gagal_count: gagalCount,
           detail_penerima: detailPengiriman,
@@ -617,7 +629,7 @@ const KirimBerita = () => {
         await Swal.fire({
           icon: suksesCount > 0 ? "success" : "warning",
           title: "Siaran Selesai Diproses",
-          text: `Berhasil terkirim ke ${suksesCount} dari ${recipients.length} warga${
+          text: `Berhasil terkirim ke ${suksesCount} dari ${validTargets.length} warga terpilih${
             gagalCount > 0 ? ` (${gagalCount} gagal)` : ""
           }. Data telah disimpan ke tabel Berita.`,
         });
@@ -664,6 +676,11 @@ const KirimBerita = () => {
     filterKelurahan,
     filterKotaKab,
   ]);
+
+  const validCheckedCount = useMemo(() => {
+    return checkedWargaList.filter((w) => Boolean(formatPhoneForFonnte(w.no_hp)))
+      .length;
+  }, [checkedWargaList]);
 
   const validSiaranCount = useMemo(() => {
     return filteredKkList.filter((w) => Boolean(formatPhoneForFonnte(w.no_hp)))
@@ -860,9 +877,17 @@ const KirimBerita = () => {
           </div>
           <div className="flex items-center gap-2">
             {hasCheckedWarga && (
-              <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200/70 text-xs font-semibold">
-                {checkedWargaList.length} Dipilih
-              </span>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200/70 text-xs font-semibold">
+                <span>{checkedWargaList.length} Dipilih</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedKkKeys([])}
+                  title="Hapus semua pilihan"
+                  className="hover:text-indigo-950 ml-0.5 cursor-pointer"
+                >
+                  <X size={13} />
+                </button>
+              </div>
             )}
             <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium">
               {filteredKkList.length} KK
@@ -927,7 +952,7 @@ const KirimBerita = () => {
                 paginatedKkList.map((kk, idx) => {
                   const globalIdx = (kkCurrentPage - 1) * kkPageSize + idx;
                   const rowNumber = globalIdx + 1;
-                  const rowKey = getKkKey(kk, globalIdx);
+                  const rowKey = getKkKey(kk);
                   const isChecked = selectedKkKeys.includes(rowKey);
 
                   return (
@@ -1129,12 +1154,7 @@ const KirimBerita = () => {
                       onClick={() => {
                         setModeKirim("individu");
                         if (!selectedKkId && checkedWargaList[0]) {
-                          const firstIdx = filteredKkList.indexOf(
-                            checkedWargaList[0]
-                          );
-                          setSelectedKkId(
-                            getKkKey(checkedWargaList[0], firstIdx)
-                          );
+                          setSelectedKkId(getKkKey(checkedWargaList[0]));
                         }
                       }}
                       className={`p-3 rounded-xl border flex items-center justify-center gap-2 font-medium text-sm transition cursor-pointer ${
@@ -1170,7 +1190,7 @@ const KirimBerita = () => {
                       </label>
                       <div className="max-h-36 overflow-y-auto rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
                         {checkedWargaList.map((w, idx) => {
-                          const wKey = getKkKey(w, idx);
+                          const wKey = getKkKey(w);
                           return (
                             <div
                               key={wKey}
@@ -1206,10 +1226,27 @@ const KirimBerita = () => {
                 )}
 
                 {modeKirim === "siaran" && (
-                  <div className="bg-amber-50/90 border border-amber-200/80 rounded-xl p-3.5 text-sm text-amber-900">
-                    Pesan siaran akan dikirimkan ke{" "}
-                    <strong>{validSiaranCount} nomor HP warga</strong> sesuai
-                    filter wilayah saat ini.
+                  <div className="space-y-3 bg-amber-50/90 border border-amber-200/80 rounded-xl p-3.5 text-sm text-amber-900">
+                    <p>
+                      Pesan siaran akan dikirimkan ke{" "}
+                      <strong>{validCheckedCount} nomor HP valid</strong> dari{" "}
+                      <strong>{checkedWargaList.length} warga terpilih</strong>.
+                    </p>
+                    <div className="max-h-32 overflow-y-auto rounded-lg border border-amber-200/80 bg-white divide-y divide-slate-100">
+                      {checkedWargaList.map((w, idx) => (
+                        <div
+                          key={getKkKey(w)}
+                          className="px-3 py-1.5 flex items-center justify-between gap-2 text-xs text-slate-700"
+                        >
+                          <span className="font-medium">
+                            {idx + 1}. {w.nama_kepala_keluarga || "-"}
+                          </span>
+                          <span className="font-mono text-slate-500">
+                            {w.no_hp || "No. WA kosong"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
 
@@ -1266,12 +1303,10 @@ const KirimBerita = () => {
               <div className="p-6 space-y-5">
                 {modeKirim === "individu" ? (
                   <div className="space-y-3 text-sm text-slate-800">
-                    <p>
-                      Anda akan mengirimkan pesan kepada:
-                    </p>
+                    <p>Anda akan mengirimkan pesan kepada:</p>
                     <ul className="list-disc pl-5 space-y-1 font-semibold text-slate-900">
-                      {checkedWargaList.map((w, idx) => (
-                        <li key={getKkKey(w, idx)}>
+                      {checkedWargaList.map((w) => (
+                        <li key={getKkKey(w)}>
                           {w.nama_kepala_keluarga || "-"} - {w.no_hp || "-"}
                         </li>
                       ))}
@@ -1289,9 +1324,17 @@ const KirimBerita = () => {
                   <div className="space-y-3 text-sm text-slate-800">
                     <p>
                       <strong>
-                        Anda akan mengirimkan pesan kepada seluruh warga.
+                        Anda akan mengirimkan pesan siaran kepada{" "}
+                        {checkedWargaList.length} warga terpilih:
                       </strong>
                     </p>
+                    <ul className="list-disc pl-5 space-y-1 font-semibold text-slate-900 max-h-32 overflow-y-auto">
+                      {checkedWargaList.map((w) => (
+                        <li key={getKkKey(w)}>
+                          {w.nama_kepala_keluarga || "-"} - {w.no_hp || "-"}
+                        </li>
+                      ))}
+                    </ul>
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
                         Pesan
