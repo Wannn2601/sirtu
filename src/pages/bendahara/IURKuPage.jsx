@@ -6,14 +6,21 @@ import Swal from "sweetalert2";
 import { firestoreService } from "../../services/firebase";
 import { useBendaharaLock } from "../../hooks/use-bendahara-lock";
 
-const fromKey = (yyyyDashMM) => {
-  if (!yyyyDashMM) return "";
-  const [yyyy, mm] = yyyyDashMM.split("-");
-  return `${mm}:${yyyy}`;
-};
 const toComparable = (mmDashYYYY) => {
   const [mm, yyyy] = mmDashYYYY.split("-");
   return Number(`${yyyy}${mm.padStart(2, "0")}`);
+};
+
+const formatAlamatWarga = (warga) => {
+  const alamat = String(warga?.alamat || warga?.alamat_tinggal || "").trim();
+  const blok = String(warga?.blok_hunian || "").trim();
+  const noRumah = String(warga?.no_rumah || warga?.nomor_rumah || "").trim();
+
+  const parts = [];
+  if (alamat) parts.push(alamat);
+  if (blok) parts.push(`Blok ${blok}`);
+  if (noRumah) parts.push(`No. ${noRumah}`);
+  return parts.join(" ") || "-";
 };
 
 const IURKuPage = () => {
@@ -29,9 +36,9 @@ const IURKuPage = () => {
   const [iurRates, setIurRates] = useState([]);
   const [rewardData, setRewardData] = useState([]);
   const [keringananData, setKeringananData] = useState([]);
-  const { lockStatus } = useBendaharaLock();
+  useBendaharaLock();
 
-  const FONNTE_TOKEN = "YgWtBV2NEqbVWtu2b4Ne";
+  const FONNTE_TOKEN = "LJTNJ3gWQKY8k9E8ZiLB";
 
   const months = [
     "januari",
@@ -170,7 +177,7 @@ const IURKuPage = () => {
     let adjustedAmount = baseAmount;
     let status = "Belum Bayar";
     let type = "normal";
-    let isRewardFlag = existing.isReward || false;
+    const isRewardFlag = existing.isReward || false;
 
     if (existing.isReward) {
       adjustedAmount = 0;
@@ -238,19 +245,28 @@ const IURKuPage = () => {
     };
   };
 
-  const recalculateAndSaveWargaYear = async (wargaId, year, pembukuanType, specificCancelledMonth = null) => {
+  const recalculateAndSaveWargaYear = async (
+    wargaId,
+    year,
+    pembukuanType,
+    specificCancelledMonth = null
+  ) => {
     const warga = wargaData.find((w) => w.id === wargaId);
     if (!warga) return;
 
     const paymentsByYear = warga[`payments_${year}`] || {};
     const activeReward = rewardData.find(
-      (r) => (r.pembukuan || "RT").toUpperCase() === pembukuanType.toUpperCase()
+      (r) =>
+        (r.pembukuan || "RT").toUpperCase() === pembukuanType.toUpperCase()
     );
 
     const updatedPaymentsYear = {};
     months.forEach((m) => {
-      const existingM = paymentsByYear[m] || { status: "belum_bayar", amount: 0 };
-      
+      const existingM = paymentsByYear[m] || {
+        status: "belum_bayar",
+        amount: 0,
+      };
+
       if (m === specificCancelledMonth) {
         updatedPaymentsYear[m] = {
           amount: 0,
@@ -263,8 +279,18 @@ const IURKuPage = () => {
         };
       } else {
         updatedPaymentsYear[m] = { ...existingM, isReward: false };
-        if (updatedPaymentsYear[m].status === "lunas" && (updatedPaymentsYear[m].amount === 0 || updatedPaymentsYear[m].amount === undefined)) {
-          const nominal = getNominalForMonth(wargaId, m, year, pembukuanType, "payment");
+        if (
+          updatedPaymentsYear[m].status === "lunas" &&
+          (updatedPaymentsYear[m].amount === 0 ||
+            updatedPaymentsYear[m].amount === undefined)
+        ) {
+          const nominal = getNominalForMonth(
+            wargaId,
+            m,
+            year,
+            pembukuanType,
+            "payment"
+          );
           updatedPaymentsYear[m].amount = nominal.amount;
         }
       }
@@ -274,10 +300,15 @@ const IURKuPage = () => {
       const frequency = Number(activeReward.frequency || 6);
       const bebasBulan = Number(activeReward.bebasBulan || 1);
 
-      let validPaidMonths = [];
+      const validPaidMonths = [];
       months.forEach((m) => {
         const p = updatedPaymentsYear[m];
-        if (p && p.status === "lunas" && !p.isReward && m !== specificCancelledMonth) {
+        if (
+          p &&
+          p.status === "lunas" &&
+          !p.isReward &&
+          m !== specificCancelledMonth
+        ) {
           validPaidMonths.push(m);
         }
       });
@@ -286,18 +317,25 @@ const IURKuPage = () => {
 
       if (validPaidMonths.length >= frequency) {
         const multiplier = Math.floor(validPaidMonths.length / frequency);
-        
+
         for (let i = 0; i < multiplier; i++) {
-          const chunk = validPaidMonths.slice(i * frequency, (i + 1) * frequency);
+          const chunk = validPaidMonths.slice(
+            i * frequency,
+            (i + 1) * frequency
+          );
           if (chunk.length === frequency) {
             const lastMonthOfChunk = chunk[chunk.length - 1];
             const lastIndex = months.indexOf(lastMonthOfChunk);
-            
+
             for (let b = 1; b <= bebasBulan; b++) {
               const freeIndex = lastIndex + b;
               if (freeIndex < months.length) {
                 const freeMonthName = months[freeIndex];
-                if (freeMonthName !== specificCancelledMonth && updatedPaymentsYear[freeMonthName] && updatedPaymentsYear[freeMonthName].status === "lunas") {
+                if (
+                  freeMonthName !== specificCancelledMonth &&
+                  updatedPaymentsYear[freeMonthName] &&
+                  updatedPaymentsYear[freeMonthName].status === "lunas"
+                ) {
                   updatedPaymentsYear[freeMonthName].isReward = true;
                   updatedPaymentsYear[freeMonthName].amount = 0;
                 }
@@ -328,14 +366,24 @@ const IURKuPage = () => {
     paymentArray.forEach((paymentKey) => {
       const lastHyphenIndex = paymentKey.lastIndexOf("-");
       const year = paymentKey.substring(lastHyphenIndex + 1);
-      const secondLastHyphenIndex = paymentKey.lastIndexOf("-", lastHyphenIndex - 1);
-      const month = paymentKey.substring(secondLastHyphenIndex + 1, lastHyphenIndex);
+      const secondLastHyphenIndex = paymentKey.lastIndexOf(
+        "-",
+        lastHyphenIndex - 1
+      );
+      const month = paymentKey.substring(
+        secondLastHyphenIndex + 1,
+        lastHyphenIndex
+      );
       const rowId = paymentKey.substring(0, secondLastHyphenIndex);
 
       if (!wargaPaymentMap[rowId]) {
         wargaPaymentMap[rowId] = [];
       }
-      wargaPaymentMap[rowId].push({ month: month.toLowerCase(), year, paymentKey });
+      wargaPaymentMap[rowId].push({
+        month: month.toLowerCase(),
+        year,
+        paymentKey,
+      });
     });
 
     const rewardKeysToApply = [];
@@ -343,12 +391,15 @@ const IURKuPage = () => {
     Object.keys(wargaPaymentMap).forEach((rowId) => {
       const payments = wargaPaymentMap[rowId];
       const warga = wargaData.find((w) => w.id === rowId);
-      const paymentsByYear = warga ? warga[`payments_${selectedYear}`] || {} : {};
+      const paymentsByYear = warga
+        ? warga[`payments_${selectedYear}`] || {}
+        : {};
 
       const allPaidMonths = [];
       months.forEach((m) => {
         const isCurrentBatch = payments.some((p) => p.month === m);
-        const isAlreadyPaid = paymentsByYear[m]?.status === "lunas" && !paymentsByYear[m]?.isReward;
+        const isAlreadyPaid =
+          paymentsByYear[m]?.status === "lunas" && !paymentsByYear[m]?.isReward;
         if (isCurrentBatch || isAlreadyPaid) {
           allPaidMonths.push(m);
         }
@@ -368,7 +419,9 @@ const IURKuPage = () => {
               const freeIndex = lastIndex + b;
               if (freeIndex < months.length) {
                 const freeMonthName = months[freeIndex];
-                const matchInBatch = payments.find((p) => p.month === freeMonthName);
+                const matchInBatch = payments.find(
+                  (p) => p.month === freeMonthName
+                );
                 if (matchInBatch) {
                   rewardKeysToApply.push(matchInBatch.paymentKey);
                 }
@@ -385,7 +438,9 @@ const IURKuPage = () => {
   const createIurRecordsFromCitizens = async (citizenData) => {
     try {
       const existingIurData = await firestoreService.getAll("iurPayments");
-      const existingIds = new Set(existingIurData.map((item) => item.warga_id));
+      const existingIds = new Set(
+        existingIurData.map((item) => item.warga_id)
+      );
       const newIurRecords = [];
 
       for (const citizen of citizenData) {
@@ -402,9 +457,7 @@ const IURKuPage = () => {
           newIurRecords.push({
             warga_id: citizen.id_warga,
             nama_kk: citizen.nama_kepala_keluarga || citizen.nama,
-            alamat: `${citizen.alamat_tinggal || citizen.alamat_lain} | Blok ${
-              citizen.blok_hunian || "-"
-            } | No. ${citizen.nomor_rumah || "-"}`,
+            alamat: formatAlamatWarga(citizen),
             tahun: selectedYear,
             payments: payments,
             createdAt: new Date(),
@@ -444,8 +497,10 @@ const IURKuPage = () => {
         [`payments_${tahun}.${monthLower}.amount`]:
           paymentData.amount !== undefined ? paymentData.amount : nominal.amount,
         [`payments_${tahun}.${monthLower}.status`]: paymentData.status,
-        [`payments_${tahun}.${monthLower}.tanggal_bayar`]: paymentData.tanggal_bayar,
-        [`payments_${tahun}.${monthLower}.isReward`]: paymentData.isReward || false,
+        [`payments_${tahun}.${monthLower}.tanggal_bayar`]:
+          paymentData.tanggal_bayar,
+        [`payments_${tahun}.${monthLower}.isReward`]:
+          paymentData.isReward || false,
         [`payments_${tahun}.${monthLower}.isPembebasan`]:
           paymentData.isPembebasan || false,
         [`payments_${tahun}.${monthLower}.isPenghapusan`]:
@@ -503,10 +558,14 @@ const IURKuPage = () => {
           };
         });
 
+        const formattedAlamat = formatAlamatWarga(warga);
+
         return {
           id: warga.id,
           nama_kk: warga.nama_kepala_keluarga || warga.nama,
-          alamat: warga.alamat || warga.alamat_tinggal || "-",
+          alamat: formattedAlamat,
+          blok_hunian: warga.blok_hunian || "",
+          no_rumah: warga.no_rumah || warga.nomor_rumah || "",
           tahun: selectedYear,
           pembukuan: pembukuan,
           payments: mergedPayments,
@@ -516,14 +575,44 @@ const IURKuPage = () => {
         (item) =>
           item.tahun === selectedYear &&
           (item.nama_kk?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            item.alamat?.toLowerCase().includes(searchTerm.toLowerCase()))
+            item.alamat?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+            item.blok_hunian
+              ?.toLowerCase()
+              .includes(searchTerm.toLowerCase()) ||
+            String(item.no_rumah || "")
+              .toLowerCase()
+              .includes(searchTerm.toLowerCase()))
       )
-      .sort((a, b) => a.nama_kk?.localeCompare(b.nama_kk));
+      .sort((a, b) => {
+        const blokA = String(a.blok_hunian || "").trim();
+        const blokB = String(b.blok_hunian || "").trim();
+        const blokCmp = blokA.localeCompare(blokB, "id", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        if (blokCmp !== 0) return blokCmp;
+
+        const noRumahA = String(a.no_rumah || "").trim();
+        const noRumahB = String(b.no_rumah || "").trim();
+        const noRumahCmp = noRumahA.localeCompare(noRumahB, "id", {
+          numeric: true,
+          sensitivity: "base",
+        });
+        if (noRumahCmp !== 0) return noRumahCmp;
+
+        return String(a.nama_kk || "").localeCompare(
+          String(b.nama_kk || ""),
+          "id"
+        );
+      });
   }, [wargaData, iurRates, selectedYear, searchTerm, rewardData, keringananData]);
 
-  const totalPages = Math.ceil(filteredData.length / itemsPerPage);
+  const totalPages = Math.max(1, Math.ceil(filteredData.length / itemsPerPage));
   const startIndex = (currentPage - 1) * itemsPerPage;
-  const paginatedData = filteredData.slice(startIndex, startIndex + itemsPerPage);
+  const paginatedData = filteredData.slice(
+    startIndex,
+    startIndex + itemsPerPage
+  );
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -559,14 +648,21 @@ const IURKuPage = () => {
       if (result.isConfirmed) {
         try {
           const row = wargaData.find((w) => w.id === userId);
-          const namaWarga = row ? (row.nama_kepala_keluarga || row.nama) : "Warga";
+          const namaWarga = row
+            ? row.nama_kepala_keluarga || row.nama
+            : "Warga";
           const pembukuanType = row?.pembukuan || "RT";
-          
+
           const shortM = shortMonthNames[monthLower] || month;
           const shortY = String(selectedYear).slice(-2);
           const targetStr = `${shortM}'${shortY}`;
 
-          await recalculateAndSaveWargaYear(userId, selectedYear, pembukuanType, monthLower);
+          await recalculateAndSaveWargaYear(
+            userId,
+            selectedYear,
+            pembukuanType,
+            monthLower
+          );
 
           const allLaporan = await firestoreService.getAll("laporanKeuangan");
           const matchedLaporanList = allLaporan.filter(
@@ -580,7 +676,11 @@ const IURKuPage = () => {
             await firestoreService.delete("laporanKeuangan", lap.id);
           }
 
-          Swal.fire("Berhasil!", "Pembayaran telah dibatalkan, reward dikalkulasi ulang, dan laporan diperbarui.", "success");
+          Swal.fire(
+            "Berhasil!",
+            "Pembayaran telah dibatalkan, reward dikalkulasi ulang, dan laporan diperbarui.",
+            "success"
+          );
           await loadAllData();
         } catch (error) {
           console.error("Error batal bayar:", error);
@@ -592,7 +692,6 @@ const IURKuPage = () => {
 
   const sendWhatsAppNotification = async (targetPhone, messageContent) => {
     if (!targetPhone) {
-      console.warn("Nomor WhatsApp warga tidak ditemukan.");
       return false;
     }
 
@@ -615,30 +714,35 @@ const IURKuPage = () => {
       });
 
       const resData = await response.json();
-      if (resData.status) {
-        console.log("✅ Pesan WhatsApp berhasil dikirim via Fonnte ke:", formattedPhone);
-        return true;
-      } else {
-        console.error("❌ Gagal mengirim WhatsApp oleh Fonnte:", resData.reason || resData.message);
-        return false;
-      }
+      return Boolean(resData.status);
     } catch (err) {
       console.error("❌ Error koneksi ke Fonnte API:", err);
       return false;
     }
   };
 
-  const recordToLaporanKeuangan = async (paymentArray, pembukuanType, customInputDate) => {
+  const recordToLaporanKeuangan = async (
+    paymentArray,
+    pembukuanType,
+    customInputDate
+  ) => {
     try {
-      const transactionDate = customInputDate || new Date().toISOString().split("T")[0];
+      const transactionDate =
+        customInputDate || new Date().toISOString().split("T")[0];
       const nowTimestamp = new Date();
       const wargaMap = {};
 
       paymentArray.forEach((paymentKey) => {
         const lastHyphenIndex = paymentKey.lastIndexOf("-");
         const year = paymentKey.substring(lastHyphenIndex + 1);
-        const secondLastHyphenIndex = paymentKey.lastIndexOf("-", lastHyphenIndex - 1);
-        const month = paymentKey.substring(secondLastHyphenIndex + 1, lastHyphenIndex);
+        const secondLastHyphenIndex = paymentKey.lastIndexOf(
+          "-",
+          lastHyphenIndex - 1
+        );
+        const month = paymentKey.substring(
+          secondLastHyphenIndex + 1,
+          lastHyphenIndex
+        );
         const rowId = paymentKey.substring(0, secondLastHyphenIndex);
 
         if (!wargaMap[rowId]) {
@@ -649,13 +753,20 @@ const IURKuPage = () => {
 
       for (const [rowId, data] of Object.entries(wargaMap)) {
         const row = wargaData.find((w) => w.id === rowId);
-        const namaWarga = row ? (row.nama_kepala_keluarga || row.nama) : "Warga";
-        const idKkVal = row?.id_kk || row?.id || "KK";
+        const namaWarga = row
+          ? row.nama_kepala_keluarga || row.nama
+          : "Warga";
         const items = data.items;
 
         let totalPenerimaanForWarga = 0;
         items.forEach((item) => {
-          const nominal = getNominalForMonth(rowId, item.month, Number(item.year), pembukuanType, "payment");
+          const nominal = getNominalForMonth(
+            rowId,
+            item.month,
+            Number(item.year),
+            pembukuanType,
+            "payment"
+          );
           totalPenerimaanForWarga += nominal.amount;
         });
 
@@ -663,14 +774,18 @@ const IURKuPage = () => {
 
         const random6Digits = Math.floor(100000 + Math.random() * 900000);
         const currentActiveMonthNumber = new Date().getMonth() + 1;
-        const formattedCurrentMonthCode = String(currentActiveMonthNumber).padStart(2, "0");
+        const formattedCurrentMonthCode = String(
+          currentActiveMonthNumber
+        ).padStart(2, "0");
         const generatedNoArsip = `${random6Digits}.${formattedCurrentMonthCode}`;
 
-        const formattedMonthsList = items.map((item) => {
-          const sm = shortMonthNames[item.month] || item.month;
-          const sy = String(item.year).slice(-2);
-          return `${sm}'${sy}`;
-        }).join(", ");
+        const formattedMonthsList = items
+          .map((item) => {
+            const sm = shortMonthNames[item.month] || item.month;
+            const sy = String(item.year).slice(-2);
+            return `${sm}'${sy}`;
+          })
+          .join(", ");
 
         const detailText = `IPL bulan: ${formattedMonthsList} (${namaWarga})`;
 
@@ -694,19 +809,20 @@ const IURKuPage = () => {
 
         await firestoreService.add("laporanKeuangan", laporanPayload);
 
-        // Kirim WhatsApp ke nomor HP warga bersangkutan
         const rtVal = row?.rt || "-";
         const rwVal = row?.rw || "-";
         const kelurahanVal = row?.kelurahan || "-";
-        const targetNumber = row?.no_hp || row?.whatsapp || row?.telepon || row?.no_telepon;
+        const targetNumber =
+          row?.no_hp || row?.whatsapp || row?.telepon || row?.no_telepon;
 
-        const waMessage = `Terima kasih telah melaksanakan kewajiban Pembayaran IPL Warga RT ${rtVal} RW ${rwVal} kelurahan ${kelurahanVal}, bulan ${formattedMonthsList}. No Bukti Bayar: ${generatedNoArsip} Total Bayar: Rp. ${totalPenerimaanForWarga.toLocaleString("id-ID")}. Hormat kami, Ketua RT.`;
+        const waMessage = `Terima kasih telah melaksanakan kewajiban Pembayaran IPL Warga RT ${rtVal} RW ${rwVal} kelurahan ${kelurahanVal}, bulan ${formattedMonthsList}. No Bukti Bayar: ${generatedNoArsip} Total Bayar: Rp. ${totalPenerimaanForWarga.toLocaleString(
+          "id-ID"
+        )}. Hormat kami, Ketua RT.`;
 
         if (targetNumber) {
           await sendWhatsAppNotification(targetNumber, waMessage);
         }
       }
-      console.log("✅ Berhasil mencatat laporan keuangan dan mengirim WA");
     } catch (err) {
       console.error("Gagal mencatat laporan keuangan / kirim WA:", err);
     }
@@ -717,18 +833,29 @@ const IURKuPage = () => {
 
     const paymentArray = Array.from(selectedPayments);
     const sampleKey = paymentArray[0];
-    const sampleRowId = sampleKey.substring(0, sampleKey.lastIndexOf("-", sampleKey.lastIndexOf("-") - 1));
+    const sampleRowId = sampleKey.substring(
+      0,
+      sampleKey.lastIndexOf("-", sampleKey.lastIndexOf("-") - 1)
+    );
     const sampleRow = filteredData.find((item) => item.id === sampleRowId);
     const pembukuanType = sampleRow?.pembukuan || "RT";
 
-    const rewardKeysSet = new Set(calculateRewardMonthsFromBatch(paymentArray, pembukuanType));
+    const rewardKeysSet = new Set(
+      calculateRewardMonthsFromBatch(paymentArray, pembukuanType)
+    );
 
     const wargaMapSummary = {};
     paymentArray.forEach((paymentKey) => {
       const lastHyphenIndex = paymentKey.lastIndexOf("-");
       const year = paymentKey.substring(lastHyphenIndex + 1);
-      const secondLastHyphenIndex = paymentKey.lastIndexOf("-", lastHyphenIndex - 1);
-      const month = paymentKey.substring(secondLastHyphenIndex + 1, lastHyphenIndex);
+      const secondLastHyphenIndex = paymentKey.lastIndexOf(
+        "-",
+        lastHyphenIndex - 1
+      );
+      const month = paymentKey.substring(
+        secondLastHyphenIndex + 1,
+        lastHyphenIndex
+      );
       const rowId = paymentKey.substring(0, secondLastHyphenIndex);
 
       if (!wargaMapSummary[rowId]) {
@@ -741,8 +868,10 @@ const IURKuPage = () => {
 
     const firstRowId = Object.keys(wargaMapSummary)[0];
     const rowDetailWarga = wargaData.find((w) => w.id === firstRowId);
-    const namaKKPopup = rowDetailWarga ? (rowDetailWarga.nama_kepala_keluarga || rowDetailWarga.nama) : "Warga";
-    
+    const namaKKPopup = rowDetailWarga
+      ? rowDetailWarga.nama_kepala_keluarga || rowDetailWarga.nama
+      : "Warga";
+
     let allMonthsStr = "";
     if (firstRowId && wargaMapSummary[firstRowId]) {
       allMonthsStr = wargaMapSummary[firstRowId].monthsList.join(", ");
@@ -754,19 +883,24 @@ const IURKuPage = () => {
     let previewTotal = 0;
     paymentArray.forEach((pk) => {
       const parts = pk.split("-");
-      const yr = Number.parseInt(parts.pop());
+      parts.pop();
       const mn = parts.pop();
       const rId = parts.join("-");
       if (!rewardKeysSet.has(pk)) {
-        const rItem = filteredData.find(x => x.id === rId);
-        const nom = getNominalForMonth(rId, mn.toLowerCase(), yr, rItem?.pembukuan || "RT", "display");
+        const rItem = filteredData.find((x) => x.id === rId);
+        const nom = getNominalForMonth(
+          rId,
+          mn.toLowerCase(),
+          selectedYear,
+          rItem?.pembukuan || "RT",
+          "display"
+        );
         previewTotal += nom.amount || nom.originalAmount;
       }
     });
 
     const todayStr = new Date().toISOString().split("T")[0];
 
-    // Konfirmasi dengan SweetAlert mencakup input tanggal pembayaran
     const result = await Swal.fire({
       title: `<div style="font-size: 20px; font-weight: 700; color: #1e293b; margin-bottom: 2px;">Konfirmasi Pembayaran</div>`,
       html: `
@@ -836,7 +970,9 @@ const IURKuPage = () => {
             </div>
             <div class="info-row">
               <span class="info-label">Sejumlah</span>
-              <span class="info-value" style="color: #059669; font-size: 14px;">Rp ${previewTotal.toLocaleString("id-ID")}</span>
+              <span class="info-value" style="color: #059669; font-size: 14px;">Rp ${previewTotal.toLocaleString(
+                "id-ID"
+              )}</span>
             </div>
             <div class="info-row" style="margin-top: 10px; border-top: 1px solid #e2e8f0; padding-top: 8px;">
               <span class="info-label">Tanggal Pembayaran</span>
@@ -852,12 +988,13 @@ const IURKuPage = () => {
       cancelButtonText: "Batal",
       reverseButtons: true,
       preConfirm: () => {
-        const tanggalInput = document.getElementById("swal-input-tanggal").value;
+        const tanggalInput =
+          document.getElementById("swal-input-tanggal").value;
         if (!tanggalInput) {
           Swal.showValidationMessage("Tanggal pembayaran wajib diisi!");
         }
         return tanggalInput;
-      }
+      },
     });
 
     if (result.isConfirmed) {
@@ -869,7 +1006,6 @@ const IURKuPage = () => {
         await Promise.all(
           paymentArray.map(async (paymentKey) => {
             const lastHyphenIndex = paymentKey.lastIndexOf("-");
-            const year = paymentKey.substring(lastHyphenIndex + 1);
             const secondLastHyphenIndex = paymentKey.lastIndexOf(
               "-",
               lastHyphenIndex - 1
@@ -912,7 +1048,11 @@ const IURKuPage = () => {
           })
         );
 
-        await recordToLaporanKeuangan(paymentArray, pembukuanType, customInputDate);
+        await recordToLaporanKeuangan(
+          paymentArray,
+          pembukuanType,
+          customInputDate
+        );
 
         setSelectedPayments(new Set());
         await loadAllData();
@@ -920,13 +1060,19 @@ const IURKuPage = () => {
         Swal.fire({
           icon: "success",
           title: "Berhasil",
-          text: `${successCount} pembayaran berhasil diproses, dicatat ke Laporan Keuangan, dan WA terkirim!`,
+          text: `${successCount} pembayaran berhasil diproses, dicatat ke Laporan Keuangan, dan WA terkirim!${
+            errorCount > 0 ? ` (${errorCount} gagal)` : ""
+          }`,
           timer: 2500,
           showConfirmButton: false,
         });
       } catch (err) {
         console.error("Batch payment error:", err);
-        Swal.fire("Error", "Terjadi kesalahan saat memproses pembayaran.", "error");
+        Swal.fire(
+          "Error",
+          "Terjadi kesalahan saat memproses pembayaran.",
+          "error"
+        );
       }
     }
   };
@@ -947,15 +1093,20 @@ const IURKuPage = () => {
     if (paymentArray.length === 0) return 0;
 
     const sampleKey = paymentArray[0];
-    const sampleRowId = sampleKey.substring(0, sampleKey.lastIndexOf("-", sampleKey.lastIndexOf("-") - 1));
+    const sampleRowId = sampleKey.substring(
+      0,
+      sampleKey.lastIndexOf("-", sampleKey.lastIndexOf("-") - 1)
+    );
     const sampleRow = filteredData.find((item) => item.id === sampleRowId);
     const pembukuanType = sampleRow?.pembukuan || "RT";
 
-    const rewardKeysSet = new Set(calculateRewardMonthsFromBatch(paymentArray, pembukuanType));
+    const rewardKeysSet = new Set(
+      calculateRewardMonthsFromBatch(paymentArray, pembukuanType)
+    );
 
     paymentArray.forEach((paymentKey) => {
       const parts = paymentKey.split("-");
-      const year = Number.parseInt(parts.pop());
+      parts.pop();
       const month = parts.pop();
       const rowId = parts.join("-");
 
@@ -963,7 +1114,7 @@ const IURKuPage = () => {
       if (!row) return;
 
       if (rewardKeysSet.has(paymentKey)) {
-        return; 
+        return;
       }
 
       const nominal = getNominalForMonth(
@@ -1001,7 +1152,8 @@ const IURKuPage = () => {
         <div>
           <h1 className="text-2xl font-bold text-gray-900">IUR-Ku</h1>
           <p className="text-gray-600">
-            Kelola pembayaran iuran warga terintegrasi Reward Sadar IW & Laporan Keuangan
+            Kelola pembayaran iuran warga terintegrasi Reward Sadar IW &
+            Laporan Keuangan
           </p>
         </div>
         <div className="flex gap-2">
@@ -1024,7 +1176,10 @@ const IURKuPage = () => {
             </label>
             <select
               value={selectedYear}
-              onChange={(e) => setSelectedYear(Number.parseInt(e.target.value))}
+              onChange={(e) => {
+                setSelectedYear(Number.parseInt(e.target.value));
+                setCurrentPage(1);
+              }}
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value={2024}>2024</option>
@@ -1040,9 +1195,12 @@ const IURKuPage = () => {
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
               <input
                 type="text"
-                placeholder="Cari nama KK atau alamat..."
+                placeholder="Cari nama KK, blok, no. rumah, atau alamat..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setCurrentPage(1);
+                }}
                 className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
             </div>
@@ -1058,7 +1216,9 @@ const IURKuPage = () => {
             </div>
             <div className="flex items-center gap-2">
               <div className="w-4 h-4 bg-blue-600 rounded"></div>
-              <span className="text-blue-700">Lunas (Reward Berdasarkan Frequency)</span>
+              <span className="text-blue-700">
+                Lunas (Reward Berdasarkan Frequency)
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <div className="w-4 h-4 bg-purple-500 rounded"></div>
@@ -1100,13 +1260,13 @@ const IURKuPage = () => {
                 </th>
                 <th
                   rowSpan={2}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase border border-gray-300"
+                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase border border-gray-300 min-w-[160px]"
                 >
                   Nama KK
                 </th>
                 <th
                   rowSpan={2}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase border border-gray-300"
+                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase border border-gray-300 min-w-[260px]"
                 >
                   Alamat
                 </th>
@@ -1134,10 +1294,10 @@ const IURKuPage = () => {
                   <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300">
                     {startIndex + index + 1}
                   </td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300 font-medium">
+                  <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300 font-medium min-w-[160px] whitespace-normal break-words">
                     {row.nama_kk}
                   </td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300">
+                  <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300 min-w-[260px] whitespace-normal break-words">
                     {row.alamat}
                   </td>
                   {months.map((month) => {
@@ -1162,7 +1322,9 @@ const IURKuPage = () => {
                     );
 
                     const displayAmount =
-                      payment.isPembebasan || payment.isPenghapusan || payment.isReward
+                      payment.isPembebasan ||
+                      payment.isPenghapusan ||
+                      payment.isReward
                         ? 0
                         : nominal.amount > 0
                         ? nominal.amount
@@ -1200,7 +1362,11 @@ const IURKuPage = () => {
                             </div>
                           )}
 
-                          <div className={`font-medium pointer-events-auto ${isPaid ? "text-white" : ""}`}>
+                          <div
+                            className={`font-medium pointer-events-auto ${
+                              isPaid ? "text-white" : ""
+                            }`}
+                          >
                             Rp {displayAmount.toLocaleString("id-ID")}
                           </div>
 
@@ -1224,7 +1390,6 @@ const IURKuPage = () => {
           </table>
         </div>
 
-        {/* 🟢 Kontrol Pagination & Show Items per Page */}
         <div className="p-4 border-t bg-gray-50 flex flex-col sm:flex-row justify-between items-center gap-4">
           <div className="flex items-center gap-2 text-sm text-gray-600">
             <span>Show:</span>
@@ -1262,7 +1427,9 @@ const IURKuPage = () => {
               {currentPage} / {totalPages || 1}
             </span>
             <button
-              onClick={() => setCurrentPage((prev) => Math.min(prev + 1, totalPages))}
+              onClick={() =>
+                setCurrentPage((prev) => Math.min(prev + 1, totalPages))
+              }
               disabled={currentPage === totalPages || totalPages === 0}
               className="px-3 py-1 border border-gray-300 rounded text-sm bg-white hover:bg-gray-100 disabled:opacity-50"
             >

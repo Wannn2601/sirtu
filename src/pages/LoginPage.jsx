@@ -2,15 +2,12 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Eye, EyeOff, LogIn, Shield, Upload } from "lucide-react";
+import { Eye, EyeOff, LogIn, Shield } from "lucide-react";
 import Swal from "sweetalert2";
-import {
-  useAppState,
-  useAppDispatch,
-  useAppContext,
-} from "../contexts/AppContext";
+import { useAppDispatch, useAppContext } from "../contexts/AppContext";
 import { doc, getDoc } from "firebase/firestore";
 import { db } from "../services/firebase";
+import { normalizeRoleKey } from "../utils/accessControl";
 
 const LoginPage = () => {
   const [formData, setFormData] = useState({
@@ -19,17 +16,39 @@ const LoginPage = () => {
   });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [syncLoading, setSyncLoading] = useState(false);
 
-  const { user } = useAppState();
   const dispatch = useAppDispatch();
-  const { loginWithFirebase, syncDummyDataToFirebase } = useAppContext();
+  const { loginWithFirebase } = useAppContext();
 
   const handleInputChange = (e) => {
     setFormData({
       ...formData,
       [e.target.name]: e.target.value,
     });
+  };
+
+  const loadRolePermissionsFromFirebase = async (rawLevel) => {
+    const roleKey = normalizeRoleKey(rawLevel);
+    const permSnap = await getDoc(doc(db, "permissions", "default"));
+    const allPermissions = permSnap.exists() ? permSnap.data() || {} : {};
+
+    dispatch({ type: "UPDATE_PERMISSIONS", payload: allPermissions });
+
+    // Superadmin mendapat akses penuh ke seluruh menu
+    if (roleKey === "superadmin") {
+      const fullAccess = {};
+      Object.keys(allPermissions).forEach((menuId) => {
+        fullAccess[menuId] = true;
+      });
+      return { roleKey, menuPermissions: fullAccess };
+    }
+
+    const menuPermissions = {};
+    Object.entries(allPermissions).forEach(([menuId, roleMap]) => {
+      menuPermissions[menuId] = Boolean(roleMap?.[roleKey]);
+    });
+
+    return { roleKey, menuPermissions };
   };
 
   const handleSubmit = async (e) => {
@@ -42,19 +61,42 @@ const LoginPage = () => {
         formData.password
       );
 
-      // 🔹 Simpan user ke Context dan LocalStorage agar halaman lain bisa tahu siapa yang login
-      dispatch({ type: "SET_USER", payload: userData });
-      localStorage.setItem("app_user", JSON.stringify(userData));
+      const { roleKey, menuPermissions } = await loadRolePermissionsFromFirebase(
+        userData.level
+      );
+
+      const enrichedUser = {
+        ...userData,
+        level: roleKey,
+      };
+
+      dispatch({ type: "SET_USER", payload: enrichedUser });
+      dispatch({
+        type: "SET_USER_PERMISSIONS",
+        payload: {
+          userLevel: roleKey,
+          userPermissions: menuPermissions,
+        },
+      });
+
+      localStorage.setItem("app_user", JSON.stringify(enrichedUser));
+      localStorage.setItem("app_user_level", roleKey);
+      localStorage.setItem(
+        "app_user_permissions",
+        JSON.stringify(menuPermissions)
+      );
+      if (userData.id !== undefined && userData.id !== null) {
+        localStorage.setItem("userId", String(userData.id));
+      }
 
       Swal.fire({
         icon: "success",
         title: "Login Berhasil!",
         text: `Selamat datang, ${userData.nama || userData.username}`,
-        timer: 2000,
+        timer: 1800,
         showConfirmButton: false,
       });
 
-      // 🔹 (Opsional) arahkan ke dashboard atau halaman utama
       window.location.href = "/dashboard";
     } catch (error) {
       Swal.fire({
@@ -62,33 +104,9 @@ const LoginPage = () => {
         title: "Login Gagal!",
         text: error.message || "Username atau password salah",
       });
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
-  };
-
-  const handleSyncToFirebase = async () => {
-    setSyncLoading(true);
-
-    try {
-      await syncDummyDataToFirebase();
-
-      Swal.fire({
-        icon: "success",
-        title: "Sync Berhasil!",
-        text: "Data users berhasil dikirim ke Firebase",
-        timer: 2000,
-        showConfirmButton: false,
-      });
-    } catch (error) {
-      Swal.fire({
-        icon: "error",
-        title: "Sync Gagal!",
-        text: error.message || "Terjadi kesalahan saat sync data ke Firebase",
-      });
-    }
-
-    setSyncLoading(false);
   };
 
   return (
@@ -174,7 +192,7 @@ const LoginPage = () => {
               whileTap={{ scale: 0.98 }}
               type="submit"
               disabled={loading}
-              className="w-full bg-gradient-to-r from-blue-500 to-cyan-500 text-white py-3 px-4 rounded-lg font-medium hover:from-blue-600 hover:to-cyan-600 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
+              className="w-full bg-gradient-to-r from-blue-500 to-cyan-500 text-white py-3 px-4 rounded-lg font-medium hover:from-blue-600 hover:to-cyan-600 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center cursor-pointer"
             >
               {loading ? (
                 <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
@@ -185,39 +203,7 @@ const LoginPage = () => {
                 </>
               )}
             </motion.button>
-
-            {/* Sync to Firebase Button */}
-            {/* <motion.button
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              type="button"
-              onClick={handleSyncToFirebase}
-              disabled={syncLoading || loading}
-              className="w-full bg-gradient-to-r from-green-500 to-emerald-500 text-white py-3 px-4 rounded-lg font-medium hover:from-green-600 hover:to-emerald-600 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
-            >
-              {syncLoading ? (
-                <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
-              ) : (
-                <>
-                  <Upload className="w-5 h-5 mr-2" />
-                  Sync Data ke Firebase
-                </>
-              )}
-            </motion.button> */}
           </form>
-
-          {/* Demo Accounts */}
-          {/* <div className="mt-8 p-4 bg-gray-50 rounded-lg">
-            <p className="text-sm font-medium text-gray-700 mb-2">Demo Accounts:</p>
-            <div className="text-xs text-gray-600 space-y-1">
-              <div>Superadmin: superadmin / admin123</div>
-              <div>Pak RT: pakrt / pakrt123</div>
-              <div>Ketua PKK: ketuapkk / ketuapkk123</div>
-              <div>Bendahara: bendahara / bendahara123</div>
-              <div>Pengurus: pengurus1 / pengurus123</div>
-              <div>Warga: warga1 / warga123</div>
-            </div>
-          </div> */}
         </div>
       </motion.div>
     </div>

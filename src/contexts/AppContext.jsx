@@ -3217,86 +3217,101 @@ export const AppProvider = ({ children }) => {
   };
 
   const loginWithFirebase = async (username, password) => {
-    console.log("[v0] AppContext: Login attempt for user:", username);
-    try {
-      const usersRef = collection(db, "users");
-      const q = query(
-        usersRef,
-        where("username", "==", username),
-        where("password", "==", password),
-        where("status", "==", "aktif")
-      );
+  console.log("[v0] AppContext: Login attempt for user:", username);
+  try {
+    const cleanUsername = String(username || "").trim().toLowerCase();
+    const cleanPassword = String(password || "");
 
-      const usersSnapshot = await getDocs(q);
+    const usersRef = collection(db, "users");
+    const usersSnapshot = await getDocs(usersRef);
 
-      if (usersSnapshot.empty) {
-        console.log(
-          "[v0] AppContext: Login failed - user not found or inactive"
-        );
-        throw new Error("Username atau password salah");
+    let matchedDoc = null;
+
+    usersSnapshot.forEach((d) => {
+      if (matchedDoc) return;
+      const data = d.data() || {};
+      const docUsername = String(data.username || "").trim().toLowerCase();
+      const docPassword = String(data.password || "");
+      const docStatus = String(data.status || "").trim().toLowerCase();
+
+      if (
+        docUsername === cleanUsername &&
+        docPassword === cleanPassword &&
+        docStatus === "aktif"
+      ) {
+        matchedDoc = { id: d.id, ...data };
       }
+    });
 
-      const userDoc = usersSnapshot.docs[0];
-      const userData = { id: userDoc.id, ...userDoc.data() };
-
-      const subscriptionStatus = validateUserSubscription(userData);
-      if (!subscriptionStatus.isValid) {
-        console.log(
-          "[v0] AppContext: Login failed - subscription invalid:",
-          subscriptionStatus.message
-        );
-        throw new Error(subscriptionStatus.message);
-      }
-
-      // Save user to localStorage
-      localStorage.setItem("user", JSON.stringify(userData));
-
-      const authData = {
-        isAuthenticated: true,
-        user: userData,
-        userLevel: userData.level_akun || userData.level || "superadmin",
-        userPermissions: userData.hak_akses || userData.permissions || {},
-        idClient: userData.id_client,
-        subscriptionStatus,
-      };
-
-      dispatch({
-        type: "SET_AUTH",
-        payload: authData,
-      });
-
-      dispatch({
-        type: "UPDATE_USER_PERMISSIONS",
-        payload: userData.hak_akses || userData.permissions || {},
-      });
-
-      dispatch({
-        type: "SET_ID_CLIENT",
-        payload: userData.id_client,
-      });
-
-      dispatch({
-        type: "SET_SUBSCRIPTION_STATUS",
-        payload: subscriptionStatus,
-      });
-
-      // Save session
-      saveSession(
-        userData,
-        userData.level_akun || userData.level || "superadmin"
+    if (!matchedDoc) {
+      console.log(
+        "[v0] AppContext: Login failed - user not found or inactive"
       );
-
-      console.log("[v0] AppContext: Login successful for user:", username);
-      console.log("[v0] AppContext: User id_client:", userData.id_client);
-      console.log("[v0] AppContext: Subscription status:", subscriptionStatus);
-      return userData;
-    } catch (error) {
-      console.error("[v0] AppContext: Login error:", error.message);
-      throw error;
-    } finally {
-      dispatch(setLoading(false));
+      throw new Error("Username atau password salah");
     }
-  };
+
+    const userData = {
+      ...matchedDoc,
+      level: matchedDoc.level || matchedDoc.level_akun || "",
+      level_akun: matchedDoc.level_akun || matchedDoc.level || "",
+      permissions: matchedDoc.permissions || matchedDoc.hak_akses || {},
+      hak_akses: matchedDoc.hak_akses || matchedDoc.permissions || {},
+    };
+
+    const subscriptionStatus = validateUserSubscription(userData);
+    if (!subscriptionStatus.isValid) {
+      console.log(
+        "[v0] AppContext: Login failed - subscription invalid:",
+        subscriptionStatus.message
+      );
+      throw new Error(subscriptionStatus.message);
+    }
+
+    localStorage.setItem("user", JSON.stringify(userData));
+
+    const resolvedLevel = userData.level_akun || userData.level || "warga";
+    const resolvedPermissions = userData.hak_akses || userData.permissions || {};
+
+    const authData = {
+      isAuthenticated: true,
+      user: userData,
+      userLevel: resolvedLevel,
+      userPermissions: resolvedPermissions,
+      idClient: userData.id_client || null,
+      subscriptionStatus,
+    };
+
+    dispatch({
+      type: "SET_AUTH",
+      payload: authData,
+    });
+
+    dispatch({
+      type: "UPDATE_USER_PERMISSIONS",
+      payload: resolvedPermissions,
+    });
+
+    dispatch({
+      type: "SET_ID_CLIENT",
+      payload: userData.id_client || null,
+    });
+
+    dispatch({
+      type: "SET_SUBSCRIPTION_STATUS",
+      payload: subscriptionStatus,
+    });
+
+    saveSession(userData, resolvedLevel);
+
+    console.log("[v0] AppContext: Login successful for user:", username);
+    return userData;
+  } catch (error) {
+    console.error("[v0] AppContext: Login error:", error.message);
+    throw error;
+  } finally {
+    dispatch(setLoading(false));
+  }
+};
 
   const syncDummyDataToFirebase = async () => {
     try {

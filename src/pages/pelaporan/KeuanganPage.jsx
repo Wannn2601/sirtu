@@ -178,7 +178,7 @@ const KeuanganPage = () => {
 
     if (item.id_sub_rekening_kegiatan === "1.5") {
       return baseDetail
-        ? `${baseDetail} a.n. ${namaDonatur}`
+        ? `${baseDetail}  a.n. Bpk/Ibu/Sdr ${namaDonatur}`
         : `a.n. ${namaDonatur}`;
     }
 

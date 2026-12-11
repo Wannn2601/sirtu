@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import {
   Search,
@@ -14,15 +14,24 @@ import {
   X,
   Trash2,
   Upload,
+  FileSpreadsheet,
+  FileText,
 } from "lucide-react";
 import Swal from "sweetalert2";
+import * as XLSX from "xlsx";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 import { firestoreService } from "../../services/firebase";
+import { useAppState } from "../../contexts/AppContext";
 
 const DataKKPage = () => {
+  const { state } = useAppState();
+
   const [kkData, setKkData] = useState([]);
   const [housingData, setHousingData] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
+  const [statusFilter, setStatusFilter] = useState("Keseluruhan");
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -43,18 +52,31 @@ const DataKKPage = () => {
   const [userData, setUserData] = useState(null);
   const [newContractImage, setNewContractImage] = useState(null);
 
+  const activeUser = (() => {
+    if (state?.auth?.user) return state.auth.user;
+    if (typeof window !== "undefined") {
+      try {
+        const raw = localStorage.getItem("user");
+        return raw ? JSON.parse(raw) : null;
+      } catch (_) {
+        return null;
+      }
+    }
+    return null;
+  })();
+
   useEffect(() => {
     const loadUserData = async () => {
       try {
         const data = await firestoreService.getAll("users");
-        console.log("Users data:", data);
-
-        const wilayahUser = data.find((u) => u.level === "superadmin");
+        const wilayahUser =
+          activeUser ||
+          data.find((u) => u.level === "superadmin") ||
+          data[0] ||
+          null;
 
         if (wilayahUser) {
           setUserData(wilayahUser);
-        } else {
-          console.warn("Tidak ada user dengan data wilayah ditemukan");
         }
       } catch (error) {
         console.error("Error loading users:", error);
@@ -62,7 +84,7 @@ const DataKKPage = () => {
     };
 
     loadUserData();
-  }, []);
+  }, [activeUser]);
 
   const [formData, setFormData] = useState({
     lokasi_hunian: "",
@@ -71,16 +93,14 @@ const DataKKPage = () => {
     status_kk: "",
     nama_kepala_keluarga: "",
     nomor_kk: "",
-    no_hp: "", // ✅ tambahan field nomor whatsapp
+    no_hp: "",
     tanggal_terbit: "",
     tanggal_daftar: new Date().toISOString().split("T")[0],
-
     tanggal_pindah: new Date(
       new Date().setFullYear(new Date().getFullYear() + 1)
     )
       .toISOString()
       .split("T")[0],
-
     keterangan: "",
     file_gambar: null,
     file_surat_kontrak: null,
@@ -91,21 +111,10 @@ const DataKKPage = () => {
     loadHousingData();
   }, []);
 
-  const fileToBase64 = (file) => {
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.readAsDataURL(file);
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = (error) => reject(error);
-    });
-  };
-
   const loadHousingData = async () => {
     try {
-      console.log("[v0] Loading housing data from Firebase...");
       const data = await firestoreService.getAll("hunian");
-      console.log("[v0] Loaded housing data:", data);
-      setHousingData(data);
+      setHousingData(data || []);
     } catch (error) {
       console.error("[v0] Error loading housing data:", error);
     }
@@ -124,18 +133,15 @@ const DataKKPage = () => {
         const canvas = document.createElement("canvas");
         const ctx = canvas.getContext("2d");
 
-        const scaleSize = maxWidth / img.width;
         const width = img.width > maxWidth ? maxWidth : img.width;
         const height =
-          img.width > maxWidth ? img.height * scaleSize : img.height;
+          img.width > maxWidth ? img.height * (maxWidth / img.width) : img.height;
 
         canvas.width = width;
         canvas.height = height;
 
         ctx.drawImage(img, 0, 0, width, height);
-
-        const compressedDataUrl = canvas.toDataURL("image/jpeg", quality);
-        resolve(compressedDataUrl);
+        resolve(canvas.toDataURL("image/jpeg", quality));
       };
 
       reader.onerror = (err) => reject(err);
@@ -146,10 +152,8 @@ const DataKKPage = () => {
   const loadKKData = async () => {
     try {
       setLoading(true);
-      console.log("[v0] Loading KK data from Firebase...");
       const data = await firestoreService.getAll("kkData");
-      console.log("[v0] Loaded KK data:", data);
-      setKkData(data);
+      setKkData(data || []);
     } catch (error) {
       console.error("[v0] Error loading KK data:", error);
       Swal.fire({
@@ -164,14 +168,17 @@ const DataKKPage = () => {
 
   const handleBlockSelection = (block) => {
     setSelectedBlock(block);
-    setFormData({ ...formData, lokasi_hunian: block });
+    setFormData((prev) => ({
+      ...prev,
+      lokasi_hunian: block,
+      alamat: "",
+      no_rumah: "",
+    }));
     setShowBlockDropdown(false);
     setBlockSearchTerm("");
 
     const blockHousing = housingData.filter((house) => house.blok === block);
     setAvailableAddresses(blockHousing);
-
-    setFormData((prev) => ({ ...prev, alamat: "", no_rumah: "" }));
   };
 
   const handleAddressSelection = (housing) => {
@@ -183,7 +190,7 @@ const DataKKPage = () => {
     }));
     setShowAddressDropdown(false);
     setAddressSearchTerm("");
-    setNamaKepala(housing.pemilik);
+    setNamaKepala(housing.pemilik || "");
   };
 
   const handleSendHousingDummyData = async () => {
@@ -201,8 +208,6 @@ const DataKKPage = () => {
     if (result.isConfirmed) {
       try {
         setLoading(true);
-        console.log("[v0] Sending dummy housing data to Firebase...");
-
         const dummyHousingData = [
           {
             blok: "A01",
@@ -306,6 +311,12 @@ const DataKKPage = () => {
       let imageData = formData.file_gambar;
       let kontrakImageData = formData.file_surat_kontrak;
 
+      if (newImage instanceof File) {
+        imageData = await compressImage(newImage, 800, 0.7);
+      } else if (formData.file_gambar instanceof File) {
+        imageData = await compressImage(formData.file_gambar, 800, 0.7);
+      }
+
       if (newContractImage instanceof File) {
         kontrakImageData = await compressImage(newContractImage, 800, 0.7);
       } else if (formData.file_surat_kontrak instanceof File) {
@@ -313,18 +324,6 @@ const DataKKPage = () => {
           formData.file_surat_kontrak,
           800,
           0.7
-        );
-      }
-
-      if (formData.file_gambar instanceof File) {
-        imageData = await compressImage(formData.file_gambar, 800, 0.7);
-      }
-
-      if (formData.file_surat_kontrak instanceof File) {
-        kontrakImageData = await compressImage(
-          formData.file_surat_kontrak,
-          800,
-          0.8
         );
       }
 
@@ -338,58 +337,40 @@ const DataKKPage = () => {
         return;
       }
 
+      const now = new Date();
+      const basePayload = {
+        nomor_kk: formData.nomor_kk,
+        no_hp: formData.no_hp || "",
+        nama_kepala_keluarga: namaKepala,
+        alamat: formData.alamat,
+        blok_hunian: formData.lokasi_hunian,
+        no_rumah: formData.no_rumah,
+        status_kk: formData.status_kk,
+        tanggal_terbit: formData.tanggal_terbit,
+        tanggal_daftar_kk: formData.tanggal_daftar,
+        tanggal_pindah: formData.tanggal_pindah || null,
+        keterangan: formData.keterangan || "",
+        file_gambar: imageData || null,
+        file_surat_kontrak: kontrakImageData || null,
+        rt: userData?.RT || userData?.rt || "",
+        rw: userData?.RW || userData?.rw || "",
+        kelurahan: userData?.Kelurahan || userData?.kelurahan || "",
+        kecamatan: userData?.kecamatan || "",
+        kabupaten_kota: userData?.kabupaten_kota || "",
+        provinsi: userData?.Provinsi || userData?.provinsi || "",
+        negara: userData?.Negara || userData?.negara || "",
+        updatedAt: now,
+      };
+
       if (!editingKK) {
-        const newKK = {
+        await firestoreService.add("kkData", {
+          ...basePayload,
           id_kk: `KK${Date.now()}`,
-          nomor_kk: formData.nomor_kk,
-          no_hp: formData.no_hp || "", // ✅ simpan no_hp
-          nama_kepala_keluarga: namaKepala,
-          alamat: formData.alamat,
-          blok_hunian: formData.lokasi_hunian,
-          no_rumah: formData.no_rumah,
-          status_kk: formData.status_kk,
-          tanggal_terbit: formData.tanggal_terbit,
-          tanggal_daftar_kk: formData.tanggal_daftar,
-          tanggal_pindah: formData.tanggal_pindah || null,
-          keterangan: formData.keterangan || "",
           jumlah_warga: 0,
-          file_gambar: imageData || null,
-          file_surat_kontrak:
-            kontrakImageData || editingKK?.file_surat_kontrak || null,
-          rt: userData?.RT || "",
-          rw: userData?.RW || "",
-          kelurahan: userData?.Kelurahan || "",
-          kecamatan: userData?.kecamatan || "",
-          kabupaten_kota: userData?.kabupaten_kota || "",
-          provinsi: userData?.Provinsi || "",
-          negara: userData?.Negara || "",
-        };
-        await firestoreService.add("kkData", newKK);
+          createdAt: now,
+        });
       } else {
-        const updatedKK = {
-          nomor_kk: formData.nomor_kk,
-          no_hp: formData.no_hp || "", // ✅ update no_hp
-          nama_kepala_keluarga: namaKepala,
-          alamat: formData.alamat,
-          blok_hunian: formData.lokasi_hunian,
-          no_rumah: formData.no_rumah,
-          status_kk: formData.status_kk,
-          tanggal_terbit: formData.tanggal_terbit,
-          tanggal_daftar_kk: formData.tanggal_daftar,
-          tanggal_pindah: formData.tanggal_pindah || null,
-          keterangan: formData.keterangan || "",
-          file_gambar: imageData || editingKK.file_gambar || null,
-          file_surat_kontrak:
-            kontrakImageData || editingKK?.file_surat_kontrak || null,
-          rt: userData?.RT || "",
-          rw: userData?.RW || "",
-          kelurahan: userData?.Kelurahan || "",
-          kecamatan: userData?.kecamatan || "",
-          kabupaten_kota: userData?.kabupaten_kota || "",
-          provinsi: userData?.Provinsi || "",
-          negara: userData?.Negara || "",
-        };
-        await firestoreService.update("kkData", editingKK.id, updatedKK);
+        await firestoreService.update("kkData", editingKK.id, basePayload);
       }
 
       await loadKKData();
@@ -441,6 +422,8 @@ const DataKKPage = () => {
   const handleEdit = (kk) => {
     setEditingKK(kk);
     setNamaKepala(kk.nama_kepala_keluarga || "");
+    setNewImage(null);
+    setNewContractImage(null);
     setFormData({
       lokasi_hunian: kk.blok_hunian || "",
       alamat: kk.alamat || "",
@@ -448,7 +431,7 @@ const DataKKPage = () => {
       status_kk: kk.status_kk || "",
       nama_kepala_keluarga: kk.nama_kepala_keluarga || "",
       nomor_kk: kk.nomor_kk || "",
-      no_hp: kk.no_hp || "", // ✅ set no_hp saat edit
+      no_hp: kk.no_hp || "",
       tanggal_terbit: kk.tanggal_terbit || new Date().toISOString().split("T")[0],
       tanggal_daftar: kk.tanggal_daftar_kk || "",
       tanggal_pindah: kk.tanggal_pindah || "",
@@ -472,7 +455,9 @@ const DataKKPage = () => {
   const resetForm = () => {
     const today = new Date();
     const tanggalDaftar = today.toISOString().split("T")[0];
-    const tanggalPindah = new Date(today.setFullYear(today.getFullYear() + 1))
+    const tanggalPindah = new Date(
+      new Date().setFullYear(new Date().getFullYear() + 1)
+    )
       .toISOString()
       .split("T")[0];
 
@@ -483,7 +468,7 @@ const DataKKPage = () => {
       status_kk: "",
       nama_kepala_keluarga: "",
       nomor_kk: "",
-      no_hp: "", // ✅ reset no_hp
+      no_hp: "",
       tanggal_terbit: tanggalDaftar,
       tanggal_daftar: tanggalDaftar,
       tanggal_pindah: tanggalPindah,
@@ -493,66 +478,315 @@ const DataKKPage = () => {
     });
 
     setNamaKepala("");
+    setNewImage(null);
+    setNewContractImage(null);
+    setKkError("");
     setSelectedBlock("");
     setAvailableAddresses([]);
     setBlockSearchTerm("");
     setAddressSearchTerm("");
   };
 
-  const filteredData = kkData.filter((kk) =>
-    Object.values(kk).some((value) =>
-      value?.toString().toLowerCase().includes(searchTerm.toLowerCase())
-    )
-  );
+  const matchesStatusFilter = (kk) => {
+    const statusVal = String(kk.status_kk || "").trim().toLowerCase();
+    if (statusFilter === "Tetap") {
+      return statusVal === "tetap";
+    }
+    if (statusFilter === "Kontrak/Tidak tetap") {
+      return (
+        statusVal === "kontrak" ||
+        statusVal === "tidak tetap" ||
+        statusVal === "tidak_tetap" ||
+        statusVal === "kontrak/tidak tetap"
+      );
+    }
+    return true;
+  };
 
-  const sortedData = [...filteredData]
-    .sort((a, b) =>
-      (a.alamat || "")
-        .trim()
-        .toLowerCase()
-        .localeCompare(
-          (b.alamat || "").trim().toLowerCase(),
-          "id"
-        )
-    )
-    .sort((a, b) => {
-      if (!sortConfig.key) return 0;
+  const filteredData = kkData.filter((kk) => {
+    if (!matchesStatusFilter(kk)) return false;
+    if (!searchTerm.trim()) return true;
+    return Object.values(kk).some((value) =>
+      value?.toString().toLowerCase().includes(searchTerm.toLowerCase())
+    );
+  });
+
+  // Urutkan utama berdasarkan Blok Hunian lalu Nomor Rumah, lalu sorting kolom opsional
+  const sortedData = [...filteredData].sort((a, b) => {
+    const blokA = String(a.blok_hunian || "").trim();
+    const blokB = String(b.blok_hunian || "").trim();
+    const blokCmp = blokA.localeCompare(blokB, "id", {
+      numeric: true,
+      sensitivity: "base",
+    });
+    if (blokCmp !== 0) return blokCmp;
+
+    const noRumahA = String(a.no_rumah || "").trim();
+    const noRumahB = String(b.no_rumah || "").trim();
+    const noRumahCmp = noRumahA.localeCompare(noRumahB, "id", {
+      numeric: true,
+      sensitivity: "base",
+    });
+    if (noRumahCmp !== 0) return noRumahCmp;
+
+    if (sortConfig.key) {
       const aValue = a[sortConfig.key] || "";
       const bValue = b[sortConfig.key] || "";
-      if (sortConfig.direction === "asc") {
-        return aValue
-          .toString()
-          .localeCompare(bValue.toString(), "id", { numeric: true });
-      }
-      return bValue
+      const cmp = aValue
         .toString()
-        .localeCompare(aValue.toString(), "id", { numeric: true });
-    });
+        .localeCompare(bValue.toString(), "id", { numeric: true });
+      return sortConfig.direction === "asc" ? cmp : -cmp;
+    }
 
-  const totalPages = Math.ceil(sortedData.length / itemsPerPage);
+    return String(a.nama_kepala_keluarga || "").localeCompare(
+      String(b.nama_kepala_keluarga || ""),
+      "id"
+    );
+  });
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, statusFilter, itemsPerPage]);
+
+  const totalPages = Math.max(1, Math.ceil(sortedData.length / itemsPerPage));
   const startIndex = (currentPage - 1) * itemsPerPage;
   const paginatedData = sortedData.slice(startIndex, startIndex + itemsPerPage);
 
   const handleSort = (key) => {
-    setSortConfig({
+    setSortConfig((prev) => ({
       key,
-      direction:
-        sortConfig.key === key && sortConfig.direction === "asc"
-          ? "desc"
-          : "asc",
+      direction: prev.key === key && prev.direction === "asc" ? "desc" : "asc",
+    }));
+  };
+
+  // Ringkasan jumlah berdasarkan data yang difilter (atau keseluruhan sesuai statusFilter)
+  const totalTerdaftar = sortedData.length;
+  const totalTetap = sortedData.filter(
+    (kk) => String(kk.status_kk || "").trim().toLowerCase() === "tetap"
+  ).length;
+  const totalTidakTetap = sortedData.filter((kk) => {
+    const s = String(kk.status_kk || "").trim().toLowerCase();
+    return s === "kontrak" || s === "tidak tetap" || s === "tidak_tetap";
+  }).length;
+
+  const getReportMeta = () => {
+    const now = new Date();
+    const dateStr = now.toLocaleDateString("id-ID", {
+      day: "2-digit",
+      month: "long",
+      year: "numeric",
     });
+    const timeStr = now.toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+
+    const rt =
+      sortedData[0]?.rt || userData?.RT || userData?.rt || "-";
+    const rw =
+      sortedData[0]?.rw || userData?.RW || userData?.rw || "-";
+    const kelurahan = (
+      sortedData[0]?.kelurahan ||
+      userData?.Kelurahan ||
+      userData?.kelurahan ||
+      "-"
+    ).toUpperCase();
+    const kabKota = (
+      sortedData[0]?.kabupaten_kota ||
+      userData?.kabupaten_kota ||
+      "-"
+    ).toUpperCase();
+    const namaUser =
+      activeUser?.nama ||
+      activeUser?.nama_pemilik_akun ||
+      activeUser?.username ||
+      userData?.nama ||
+      "Pengguna";
+
+    return {
+      dateStr,
+      timeStr,
+      rt,
+      rw,
+      kelurahan,
+      kabKota,
+      namaUser,
+    };
+  };
+
+  const formatAlamatLengkap = (kk) => {
+    const alamat = String(kk.alamat || "").trim();
+    const blok = String(kk.blok_hunian || "").trim();
+    const noRumah = String(kk.no_rumah || "").trim();
+
+    const parts = [];
+    if (alamat) parts.push(alamat);
+    if (blok) parts.push(`Blok ${blok}`);
+    if (noRumah) parts.push(`No. ${noRumah}`);
+    return parts.join(" ") || "-";
+  };
+
+  const handleDownloadExcel = () => {
+    const meta = getReportMeta();
+
+    const rows = [
+      [`DATA KEPALA KELUARGA (KK) RT ${meta.rt} RW ${meta.rw}`],
+      [`KELURAHAN ${meta.kelurahan} KAB./KOTA ${meta.kabKota}`],
+      [`Filter Status KK: ${statusFilter}`],
+      [],
+      [
+        "No.",
+        "Alamat",
+        "Nama KK",
+        "Nomor KK",
+        "No HP/ WA KK",
+        "Status",
+        "Keterangan",
+      ],
+      ...sortedData.map((kk, idx) => [
+        idx + 1,
+        formatAlamatLengkap(kk),
+        kk.nama_kepala_keluarga || "-",
+        kk.nomor_kk || "-",
+        kk.no_hp || "-",
+        kk.status_kk || "-",
+        kk.keterangan || "",
+      ]),
+      [],
+      ["Jumlah KK terdaftar", totalTerdaftar],
+      ["Jumlah KK Tetap", totalTetap],
+      ["Jumlah KK Tidak Tetap/Kontrak", totalTidakTetap],
+      [],
+      [
+        `Dicetak dari Sistem Informasi RT-Ku (SIRTU) pada ${meta.dateStr} Jam ${meta.timeStr} oleh ${meta.namaUser}`,
+      ],
+    ];
+
+    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+    worksheet["!cols"] = [
+      { wch: 6 },
+      { wch: 36 },
+      { wch: 24 },
+      { wch: 22 },
+      { wch: 18 },
+      { wch: 16 },
+      { wch: 24 },
+    ];
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Data KK");
+    XLSX.writeFile(
+      workbook,
+      `Data_KK_RT${meta.rt}_RW${meta.rw}_${new Date()
+        .toISOString()
+        .slice(0, 10)}.xlsx`
+    );
+  };
+
+  const handleDownloadPDF = () => {
+    const meta = getReportMeta();
+    const docPdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+
+    docPdf.setFontSize(13);
+    docPdf.setFont("helvetica", "bold");
+    docPdf.text(
+      `DATA KEPALA KELUARGA (KK) RT ${meta.rt} RW ${meta.rw}`,
+      148.5,
+      14,
+      { align: "center" }
+    );
+
+    docPdf.setFontSize(11);
+    docPdf.text(
+      `KELURAHAN ${meta.kelurahan} KAB./KOTA ${meta.kabKota}`,
+      148.5,
+      20,
+      { align: "center" }
+    );
+
+    docPdf.setFontSize(9);
+    docPdf.setFont("helvetica", "normal");
+    docPdf.text(`Status KK: ${statusFilter}`, 14, 27);
+
+    const tableBody = sortedData.map((kk, idx) => [
+      idx + 1,
+      formatAlamatLengkap(kk),
+      kk.nama_kepala_keluarga || "-",
+      kk.nomor_kk || "-",
+      kk.no_hp || "-",
+      kk.status_kk || "-",
+      kk.keterangan || "-",
+    ]);
+
+    autoTable(docPdf, {
+      startY: 30,
+      head: [
+        [
+          "No.",
+          "Alamat",
+          "Nama KK",
+          "Nomor KK",
+          "No HP/ WA KK",
+          "Status",
+          "Keterangan",
+        ],
+      ],
+      body: tableBody,
+      styles: { fontSize: 8.5, cellPadding: 2 },
+      headStyles: { fillColor: [30, 64, 175], textColor: 255 },
+      columnStyles: {
+        0: { cellWidth: 12, halign: "center" },
+        1: { cellWidth: 75 },
+        2: { cellWidth: 48 },
+        3: { cellWidth: 42 },
+        4: { cellWidth: 34 },
+        5: { cellWidth: 28 },
+        6: { cellWidth: 32 },
+      },
+    });
+
+    const finalY = (docPdf.lastAutoTable?.finalY || 40) + 8;
+    docPdf.setFontSize(9);
+    docPdf.setFont("helvetica", "bold");
+    docPdf.text(`Jumlah KK terdaftar              : ${totalTerdaftar}`, 14, finalY);
+    docPdf.text(`Jumlah KK Tetap                  : ${totalTetap}`, 14, finalY + 5);
+    docPdf.text(
+      `Jumlah KK Tidak Tetap/Kontrak : ${totalTidakTetap}`,
+      14,
+      finalY + 10
+    );
+
+    docPdf.setFont("helvetica", "italic");
+    docPdf.setFontSize(8.5);
+    docPdf.text(
+      `Dicetak dari Sistem Informasi RT-Ku (SIRTU) pada ${meta.dateStr} Jam ${meta.timeStr} oleh ${meta.namaUser}`,
+      14,
+      finalY + 18
+    );
+
+    docPdf.save(
+      `Data_KK_RT${meta.rt}_RW${meta.rw}_${new Date()
+        .toISOString()
+        .slice(0, 10)}.pdf`
+    );
   };
 
   const filteredBlocks = [...new Set(housingData.map((house) => house.blok))]
-    .sort((a, b) => a.localeCompare(b))
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b, "id", { numeric: true }))
     .filter((block) =>
       block.toLowerCase().includes(blockSearchTerm.toLowerCase())
     );
 
   const filteredAddresses = availableAddresses.filter(
     (house) =>
-      house.alamat.toLowerCase().includes(addressSearchTerm.toLowerCase()) ||
-      house.nomor_rumah.toLowerCase().includes(addressSearchTerm.toLowerCase())
+      (house.alamat || "")
+        .toLowerCase()
+        .includes(addressSearchTerm.toLowerCase()) ||
+      (house.nomor_rumah || "")
+        .toLowerCase()
+        .includes(addressSearchTerm.toLowerCase())
   );
 
   useEffect(() => {
@@ -580,26 +814,50 @@ const DataKKPage = () => {
       <div className="max-w-7xl mx-auto">
         {/* Header */}
         <div className="bg-white rounded-lg shadow-sm p-6 mb-6">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
             <div>
               <h1 className="text-2xl font-bold text-gray-900">
                 Data Kartu Keluarga (KK)
               </h1>
               <p className="text-gray-600 mt-1">
-                Kelola data kartu keluarga warga RT
+                Kelola data kartu keluarga warga RT (diurutkan berdasarkan Blok &
+                No. Rumah)
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
+                type="button"
+                onClick={handleDownloadExcel}
+                disabled={loading || sortedData.length === 0}
+                className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                Download Excel
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadPDF}
+                disabled={loading || sortedData.length === 0}
+                className="flex items-center gap-2 px-4 py-2 bg-rose-600 text-white rounded-lg hover:bg-rose-700 disabled:opacity-50"
+              >
+                <FileText className="w-4 h-4" />
+                Download PDF
+              </button>
+              {/* <button
+                type="button"
                 onClick={handleSendHousingDummyData}
                 disabled={loading}
                 className="flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:opacity-50"
               >
                 <Upload className="w-4 h-4" />
                 Data Hunian Dummy
-              </button>
+              </button> */}
               <button
-                onClick={() => setShowAddModal(true)}
+                type="button"
+                onClick={() => {
+                  resetForm();
+                  setShowAddModal(true);
+                }}
                 className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
               >
                 <Plus className="w-4 h-4" />
@@ -611,24 +869,36 @@ const DataKKPage = () => {
 
         {/* Search and Filter */}
         <div className="bg-white rounded-lg shadow-sm p-6 mb-6">
-          <div className="flex flex-col sm:flex-row gap-4">
+          <div className="flex flex-col md:flex-row gap-4">
             <div className="flex-1">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
                 <input
                   type="text"
-                  placeholder="Cari berdasarkan nama, nomor KK, alamat, no. WhatsApp..."
+                  placeholder="Cari berdasarkan nama, nomor KK, blok, no. rumah, alamat, no. WhatsApp..."
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                 />
               </div>
             </div>
-            <div className="flex gap-2">
+
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
+                title="Filter Status KK"
+              >
+                <option value="Keseluruhan">Status KK: Keseluruhan</option>
+                <option value="Tetap">Tetap</option>
+                <option value="Kontrak/Tidak tetap">Kontrak/Tidak tetap</option>
+              </select>
+
               <select
                 value={itemsPerPage}
                 onChange={(e) => setItemsPerPage(Number(e.target.value))}
-                className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                className="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
               >
                 <option value={10}>10 per halaman</option>
                 <option value={25}>25 per halaman</option>
@@ -653,6 +923,37 @@ const DataKKPage = () => {
                     <tr>
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         <button
+                          type="button"
+                          onClick={() => handleSort("blok_hunian")}
+                          className="flex items-center gap-1 hover:text-gray-700"
+                        >
+                          Blok
+                          {sortConfig.key === "blok_hunian" &&
+                            (sortConfig.direction === "asc" ? (
+                              <ChevronUp className="w-4 h-4" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4" />
+                            ))}
+                        </button>
+                      </th>
+                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        <button
+                          type="button"
+                          onClick={() => handleSort("no_rumah")}
+                          className="flex items-center gap-1 hover:text-gray-700"
+                        >
+                          No. Rumah
+                          {sortConfig.key === "no_rumah" &&
+                            (sortConfig.direction === "asc" ? (
+                              <ChevronUp className="w-4 h-4" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4" />
+                            ))}
+                        </button>
+                      </th>
+                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                        <button
+                          type="button"
                           onClick={() => handleSort("nomor_kk")}
                           className="flex items-center gap-1 hover:text-gray-700"
                         >
@@ -667,6 +968,7 @@ const DataKKPage = () => {
                       </th>
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         <button
+                          type="button"
                           onClick={() => handleSort("nama_kepala_keluarga")}
                           className="flex items-center gap-1 hover:text-gray-700"
                         >
@@ -684,9 +986,6 @@ const DataKKPage = () => {
                       </th>
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Alamat
-                      </th>
-                      <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                        Blok
                       </th>
                       <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                         Status
@@ -708,9 +1007,15 @@ const DataKKPage = () => {
                         key={kk.id}
                         initial={{ opacity: 0, y: 20 }}
                         animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: index * 0.05 }}
+                        transition={{ delay: index * 0.03 }}
                         className="hover:bg-gray-50"
                       >
+                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                          {kk.blok_hunian || "-"}
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                          {kk.no_rumah || "-"}
+                        </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
                           {kk.nomor_kk}
                         </td>
@@ -720,7 +1025,10 @@ const DataKKPage = () => {
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                           {kk.no_hp ? (
                             <a
-                              href={`https://wa.me/${kk.no_hp.replace(/^0/, "62")}`}
+                              href={`https://wa.me/${kk.no_hp.replace(
+                                /^0/,
+                                "62"
+                              )}`}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-green-600 hover:underline font-medium"
@@ -732,10 +1040,7 @@ const DataKKPage = () => {
                           )}
                         </td>
                         <td className="px-6 py-4 text-sm text-gray-900">
-                          {kk.alamat} No. {kk.no_rumah}
-                        </td>
-                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                          {kk.blok_hunian}
+                          {kk.alamat}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <span
@@ -789,6 +1094,7 @@ const DataKKPage = () => {
                         <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
                           <div className="flex items-center gap-2">
                             <button
+                              type="button"
                               onClick={() => handleDetail(kk)}
                               className="text-blue-600 hover:text-blue-900"
                               title="Lihat Detail"
@@ -796,6 +1102,7 @@ const DataKKPage = () => {
                               <Eye className="w-4 h-4" />
                             </button>
                             <button
+                              type="button"
                               onClick={() => handleEdit(kk)}
                               className="text-green-600 hover:text-green-900"
                               title="Edit"
@@ -803,6 +1110,7 @@ const DataKKPage = () => {
                               <Edit className="w-4 h-4" />
                             </button>
                             <button
+                              type="button"
                               onClick={() => handleDelete(kk)}
                               className="text-red-600 hover:text-red-900"
                               title="Hapus"
@@ -822,6 +1130,7 @@ const DataKKPage = () => {
                 <div className="bg-white px-4 py-3 flex items-center justify-between border-t border-gray-200 sm:px-6">
                   <div className="flex-1 flex justify-between sm:hidden">
                     <button
+                      type="button"
                       onClick={() =>
                         setCurrentPage(Math.max(1, currentPage - 1))
                       }
@@ -831,6 +1140,7 @@ const DataKKPage = () => {
                       Previous
                     </button>
                     <button
+                      type="button"
                       onClick={() =>
                         setCurrentPage(Math.min(totalPages, currentPage + 1))
                       }
@@ -860,6 +1170,7 @@ const DataKKPage = () => {
                     <div>
                       <nav className="relative z-0 inline-flex rounded-md shadow-sm -space-x-px">
                         <button
+                          type="button"
                           onClick={() =>
                             setCurrentPage(Math.max(1, currentPage - 1))
                           }
@@ -874,6 +1185,7 @@ const DataKKPage = () => {
                         ).map((page) => (
                           <button
                             key={page}
+                            type="button"
                             onClick={() => setCurrentPage(page)}
                             className={`relative inline-flex items-center px-4 py-2 border text-sm font-medium ${
                               page === currentPage
@@ -885,6 +1197,7 @@ const DataKKPage = () => {
                           </button>
                         ))}
                         <button
+                          type="button"
                           onClick={() =>
                             setCurrentPage(
                               Math.min(totalPages, currentPage + 1)
@@ -915,10 +1228,10 @@ const DataKKPage = () => {
                   Tambah Data KK
                 </h2>
                 <button
+                  type="button"
                   onClick={() => {
                     setShowAddModal(false);
                     resetForm();
-                    setNamaKepala("");
                   }}
                   className="text-gray-400 hover:text-gray-600"
                 >
@@ -945,11 +1258,7 @@ const DataKKPage = () => {
                           (!editingKK || kk.id !== editingKK.id)
                       );
 
-                      if (isDuplicate) {
-                        setKkError("Nomor KK sudah terpakai");
-                      } else {
-                        setKkError("");
-                      }
+                      setKkError(isDuplicate ? "Nomor KK sudah terpakai" : "");
                     }}
                     className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
                       kkError ? "border-red-500" : "border-gray-300"
@@ -1101,7 +1410,7 @@ const DataKKPage = () => {
                   </label>
                   <input
                     type="text"
-                    value={userData?.RT || ""}
+                    value={userData?.RT || userData?.rt || ""}
                     readOnly
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
                   />
@@ -1112,7 +1421,7 @@ const DataKKPage = () => {
                   </label>
                   <input
                     type="text"
-                    value={userData?.RW || ""}
+                    value={userData?.RW || userData?.rw || ""}
                     readOnly
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
                   />
@@ -1123,7 +1432,7 @@ const DataKKPage = () => {
                   </label>
                   <input
                     type="text"
-                    value={userData?.Kelurahan || ""}
+                    value={userData?.Kelurahan || userData?.kelurahan || ""}
                     readOnly
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
                   />
@@ -1156,7 +1465,7 @@ const DataKKPage = () => {
                   </label>
                   <input
                     type="text"
-                    value={userData?.Provinsi || ""}
+                    value={userData?.Provinsi || userData?.provinsi || ""}
                     readOnly
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
                   />
@@ -1167,7 +1476,7 @@ const DataKKPage = () => {
                   </label>
                   <input
                     type="text"
-                    value={userData?.Negara || ""}
+                    value={userData?.Negara || userData?.negara || ""}
                     readOnly
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
                   />
@@ -1254,6 +1563,7 @@ const DataKKPage = () => {
                   />
                 </div>
               </div>
+
               <div className="md:col-span-2 mt-4">
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Upload File Kartu Keluarga dalam format JPG Ukuran maks.300KB
@@ -1278,6 +1588,7 @@ const DataKKPage = () => {
                   />
                 )}
               </div>
+
               {formData.status_kk === "Kontrak" && (
                 <div className="md:col-span-2 mt-4">
                   <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -1310,6 +1621,7 @@ const DataKKPage = () => {
 
               <div className="flex justify-end gap-3 mt-6">
                 <button
+                  type="button"
                   onClick={() => {
                     setShowAddModal(false);
                     resetForm();
@@ -1319,6 +1631,7 @@ const DataKKPage = () => {
                   Batal
                 </button>
                 <button
+                  type="button"
                   onClick={handleSave}
                   disabled={loading}
                   className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
@@ -1341,6 +1654,7 @@ const DataKKPage = () => {
                   Edit Data KK
                 </h2>
                 <button
+                  type="button"
                   onClick={() => {
                     setShowEditModal(false);
                     setEditingKK(null);
@@ -1499,13 +1813,14 @@ const DataKKPage = () => {
                     )}
                   </div>
                 </div>
+
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     RT
                   </label>
                   <input
                     type="text"
-                    value={userData?.RT || ""}
+                    value={userData?.RT || userData?.rt || ""}
                     readOnly
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
                   />
@@ -1516,19 +1831,18 @@ const DataKKPage = () => {
                   </label>
                   <input
                     type="text"
-                    value={userData?.RW || ""}
+                    value={userData?.RW || userData?.rw || ""}
                     readOnly
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
                   />
                 </div>
-
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Kelurahan
                   </label>
                   <input
                     type="text"
-                    value={userData?.Kelurahan || ""}
+                    value={userData?.Kelurahan || userData?.kelurahan || ""}
                     readOnly
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
                   />
@@ -1561,7 +1875,7 @@ const DataKKPage = () => {
                   </label>
                   <input
                     type="text"
-                    value={userData?.Provinsi || ""}
+                    value={userData?.Provinsi || userData?.provinsi || ""}
                     readOnly
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
                   />
@@ -1572,7 +1886,7 @@ const DataKKPage = () => {
                   </label>
                   <input
                     type="text"
-                    value={userData?.Negara || ""}
+                    value={userData?.Negara || userData?.negara || ""}
                     readOnly
                     className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
                   />
@@ -1662,11 +1976,11 @@ const DataKKPage = () => {
                     placeholder="Masukkan keterangan (opsional)"
                   />
                 </div>
+
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Ganti Gambar Kartu Keluarga maks. 300KB
                   </label>
-
                   {formData.file_gambar && !newImage && (
                     <div className="mb-2">
                       <img
@@ -1676,7 +1990,6 @@ const DataKKPage = () => {
                       />
                     </div>
                   )}
-
                   {newImage && (
                     <div className="mb-2">
                       <img
@@ -1686,19 +1999,18 @@ const DataKKPage = () => {
                       />
                     </div>
                   )}
-
                   <input
                     type="file"
                     accept="image/*"
                     onChange={(e) => setNewImage(e.target.files[0])}
                   />
                 </div>
+
                 {formData.status_kk === "Kontrak" && (
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
                       Ganti Gambar Surat Kontrak maks. 300KB
                     </label>
-
                     {formData.file_surat_kontrak && !newContractImage && (
                       <div className="mb-2">
                         <img
@@ -1712,7 +2024,6 @@ const DataKKPage = () => {
                         />
                       </div>
                     )}
-
                     {newContractImage && (
                       <div className="mb-2">
                         <img
@@ -1722,7 +2033,6 @@ const DataKKPage = () => {
                         />
                       </div>
                     )}
-
                     <input
                       type="file"
                       accept="image/*"
@@ -1734,6 +2044,7 @@ const DataKKPage = () => {
 
               <div className="flex justify-end gap-3 mt-6">
                 <button
+                  type="button"
                   onClick={() => {
                     setShowEditModal(false);
                     setEditingKK(null);
@@ -1744,6 +2055,7 @@ const DataKKPage = () => {
                   Batal
                 </button>
                 <button
+                  type="button"
                   onClick={handleSave}
                   disabled={loading}
                   className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
@@ -1766,6 +2078,7 @@ const DataKKPage = () => {
                   Detail Data KK
                 </h2>
                 <button
+                  type="button"
                   onClick={() => {
                     setShowDetailModal(false);
                     setSelectedKK(null);
@@ -1863,7 +2176,6 @@ const DataKKPage = () => {
                   </label>
                   <p className="text-gray-900">{selectedKK.negara || "-"}</p>
                 </div>
-
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
                     Status KK
@@ -1938,6 +2250,7 @@ const DataKKPage = () => {
 
               <div className="flex justify-end gap-3 mt-6">
                 <button
+                  type="button"
                   onClick={() => {
                     setShowDetailModal(false);
                     setSelectedKK(null);
@@ -1947,6 +2260,7 @@ const DataKKPage = () => {
                   Tutup
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     setShowDetailModal(false);
                     handleEdit(selectedKK);

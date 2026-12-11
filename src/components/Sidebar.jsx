@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useMemo, useEffect } from "react";
+import React, { useMemo, useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate, useLocation } from "react-router-dom";
+import { doc, onSnapshot } from "firebase/firestore";
+import { db } from "../services/firebase";
 import {
   Home,
   Shield,
@@ -35,6 +37,10 @@ import {
   Info,
 } from "lucide-react";
 import { useAppState, useAppContext } from "../contexts/AppContext";
+import {
+  normalizeRoleKey,
+  RESTRICTED_REPORT_FILTERS,
+} from "../utils/accessControl";
 
 const iconMap = {
   Home,
@@ -72,31 +78,42 @@ const Sidebar = () => {
   const { refreshModulesFromFirebase } = useAppContext();
   const navigate = useNavigate();
   const location = useLocation();
-  // ambil permissions dari context
-  const userPermissions = state?.auth?.userPermissions || {};
-  const userLevel = state?.auth?.userLevel || "superadmin";
 
-  // Safe destructuring with fallback values
+  const [firestorePermissions, setFirestorePermissions] = useState(
+    state?.permissions || {}
+  );
+
+  const userLevel = useMemo(() => {
+    const fromAuth = state?.auth?.userLevel;
+    const fromUser = state?.user?.level;
+    let fromStorage = "";
+
+    if (typeof window !== "undefined") {
+      fromStorage = localStorage.getItem("app_user_level") || "";
+      if (!fromStorage) {
+        try {
+          const parsed = JSON.parse(localStorage.getItem("app_user") || "{}");
+          fromStorage = parsed?.level || "";
+        } catch (_) {
+          fromStorage = "";
+        }
+      }
+    }
+
+    return normalizeRoleKey(fromAuth || fromUser || fromStorage || "warga");
+  }, [state?.auth?.userLevel, state?.user?.level]);
+
   const { sidebarOpen = true } = state?.ui || {};
   const modules = state?.modul?.modules || [];
-  const loading = state?.modul?.loading || false;
 
   useEffect(() => {
-    // console.log("[v0] Sidebar mounted")
-    // console.log("[v0] Sidebar modules:", modules?.length || 0)
-    // console.log("[v0] Sidebar sidebarOpen:", sidebarOpen)
-
     if (!modules || modules.length === 0) {
-      // console.log("[v0] Sidebar: No modules available, refreshing...")
       refreshModulesFromFirebase();
-    } else {
-      // console.log("[v0] Sidebar: modules available, count:", modules.length)
     }
-  }, [refreshModulesFromFirebase]);
+  }, [refreshModulesFromFirebase, modules]);
 
   useEffect(() => {
     const handleModulesUpdated = () => {
-      // console.log("[v0] Sidebar: Received modulesUpdated event, refreshing...")
       refreshModulesFromFirebase();
     };
 
@@ -107,45 +124,89 @@ const Sidebar = () => {
   }, [refreshModulesFromFirebase]);
 
   useEffect(() => {
-    // console.log("[v0] Sidebar: modules updated, count:", modules?.length || 0)
-    if (modules && modules.length > 0) {
-      // console.log("[v0] Sidebar: first few modules:", modules.slice(0, 3))
+    const unsub = onSnapshot(doc(db, "permissions", "default"), (snap) => {
+      if (snap.exists()) {
+        setFirestorePermissions(snap.data() || {});
+      }
+    });
+
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (state?.permissions && Object.keys(state.permissions).length > 0) {
+      setFirestorePermissions(state.permissions);
     }
-  }, [modules]);
+  }, [state?.permissions]);
 
   const menuItems = useMemo(() => {
     if (!modules || modules.length === 0) return [];
 
-    // console.log("[v0] Sidebar: Processing modules for menu items:", modules.length)
-    // console.log("[v0] Sidebar: Sample modules:", modules.slice(0, 5))
-    console.log("[v0] Sidebar: User permissions:", userPermissions);
-    console.log("[v0] Sidebar: User level:", userLevel);
+    const isFullAccess =
+      userLevel === "superadmin" || userLevel === "client" || userLevel === "ketua rt";
+
+    const isChildAllowedByReportScope = (child, parent) => {
+      const restrictedKeywords = RESTRICTED_REPORT_FILTERS[userLevel];
+      if (!restrictedKeywords) return true;
+
+      const isUnderPelaporan =
+        `${parent?.nama_modul || ""} ${parent?.url || ""}`
+          .toLowerCase()
+          .includes("pelaporan") ||
+        `${parent?.nama_modul || ""} ${parent?.url || ""}`
+          .toLowerCase()
+          .includes("laporan");
+
+      if (!isUnderPelaporan) return true;
+
+      const childHay = `${child?.nama_modul || ""} ${child?.url || ""}`.toLowerCase();
+      return restrictedKeywords.some((kw) => childHay.includes(kw));
+    };
+
+    const hasMenuAccess = (idMenu) => {
+      if (isFullAccess) return true;
+      const key = String(idMenu ?? "").trim();
+      const roleMap = firestorePermissions?.[key];
+      if (roleMap && typeof roleMap === "object") {
+        return Boolean(roleMap[userLevel]);
+      }
+      return Boolean(state?.auth?.userPermissions?.[key]);
+    };
 
     const parentModules = modules
       .filter((m) => {
         const hasNoParent =
-          !m.id_parent || m.id_parent === null || m.id_parent === "";
+          !m.id_parent || m.id_parent === null || String(m.id_parent).trim() === "";
         const isActive = m.status === "aktif";
-        const hasPermission =
-          userPermissions[m.id_menu] === true || userLevel === "superadmin";
+        if (!hasNoParent || !isActive) return false;
+        if (isFullAccess) return true;
 
-        return hasNoParent && isActive && hasPermission;
+        const allowedChildren = modules.filter(
+          (child) =>
+            String(child.id_parent || "").trim() === String(m.id_menu).trim() &&
+            child.status === "aktif" &&
+            hasMenuAccess(child.id_menu) &&
+            isChildAllowedByReportScope(child, m)
+        );
+
+        return hasMenuAccess(m.id_menu) || allowedChildren.length > 0;
       })
       .sort(
         (a, b) => Number.parseFloat(a.id_menu) - Number.parseFloat(b.id_menu)
       );
 
-    console.log("[v0] Sidebar: Found parent modules:", parentModules.length);
-
     return parentModules.map((parent) => {
       const children = modules
         .filter((m) => {
-          const isChild = m.id_parent === parent.id_menu;
+          const isChild =
+            String(m.id_parent || "").trim() === String(parent.id_menu).trim();
           const isActive = m.status === "aktif";
-          const hasPermission =
-            userPermissions[m.id_menu] === true || userLevel === "superadmin";
-
-          return isChild && isActive && hasPermission;
+          return (
+            isChild &&
+            isActive &&
+            (isFullAccess ||
+              (hasMenuAccess(m.id_menu) && isChildAllowedByReportScope(m, parent)))
+          );
         })
         .sort(
           (a, b) => Number.parseFloat(a.id_menu) - Number.parseFloat(b.id_menu)
@@ -165,7 +226,7 @@ const Sidebar = () => {
         children: children.length > 0 ? children : undefined,
       };
     });
-  }, [modules, userPermissions, userLevel]); // ⬅️ tambah permissions
+  }, [modules, firestorePermissions, state?.auth?.userPermissions, userLevel]);
 
   const [expandedMenus, setExpandedMenus] = React.useState(["1.00", "2.00"]);
 
@@ -178,16 +239,10 @@ const Sidebar = () => {
   };
 
   const handleMenuClick = (item) => {
-    console.log("[v0] Sidebar: Menu clicked:", item.title, "Path:", item.path);
     if (item.children) {
       toggleMenu(item.id);
-    } else {
-      if (item.path && item.path !== "#") {
-        console.log("[v0] Sidebar: Navigating to:", item.path);
-        navigate(item.path);
-      } else {
-        console.warn("[v0] Sidebar: Invalid path for menu item:", item.title);
-      }
+    } else if (item.path && item.path !== "#") {
+      navigate(item.path);
     }
   };
 
@@ -246,7 +301,7 @@ const Sidebar = () => {
               <motion.button
                 whileHover={{ backgroundColor: "#f3f4f6" }}
                 onClick={() => handleMenuClick(item)}
-                className={`w-full flex items-center px-4 py-3 text-left transition-colors duration-200 ${
+                className={`w-full flex items-center px-4 py-3 text-left transition-colors duration-200 cursor-pointer ${
                   isCurrentPage(item.path) || expandedMenus.includes(item.id)
                     ? "bg-blue-50 text-blue-600 border-r-2 border-blue-600"
                     : "text-gray-700 hover:bg-gray-50"
@@ -294,7 +349,7 @@ const Sidebar = () => {
                           key={child.id}
                           whileHover={{ backgroundColor: "#f9fafb" }}
                           onClick={() => navigate(child.path)}
-                          className={`w-full flex items-center px-8 py-2 text-left text-sm transition-colors duration-200 ${
+                          className={`w-full flex items-center px-8 py-2 text-left text-sm transition-colors duration-200 cursor-pointer ${
                             isCurrentPage(child.path)
                               ? "bg-blue-50 text-blue-600"
                               : "text-gray-600 hover:bg-gray-50"
