@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Eye, EyeOff, LogIn, Shield } from "lucide-react";
+import { Building2, Eye, EyeOff, LogIn, Shield, User } from "lucide-react";
 import Swal from "sweetalert2";
 import { useAppDispatch, useAppContext } from "../contexts/AppContext";
-import { doc, getDoc } from "firebase/firestore";
+import { collection, doc, getDoc, getDocs, updateDoc } from "firebase/firestore";
 import { db } from "../services/firebase";
 import { normalizeRoleKey } from "../utils/accessControl";
 
@@ -35,6 +35,66 @@ const normalizePhoneNumber = (rawPhone) => {
     cleaned = `62${cleaned.slice(1)}`;
   }
   return cleaned;
+};
+
+const getPhoneVariants = (rawPhone) => {
+  const digits = String(rawPhone || "").replace(/[^0-9]/g, "");
+  const normalized62 = normalizePhoneNumber(rawPhone);
+  const local0 = normalized62.startsWith("62")
+    ? `0${normalized62.slice(2)}`
+    : digits;
+  const plus62 = normalized62 ? `+${normalized62}` : "";
+  return new Set(
+    [rawPhone, digits, normalized62, local0, plus62]
+      .map((v) => String(v || "").trim())
+      .filter(Boolean)
+  );
+};
+
+const isRecordActiveResident = (record) => {
+  if (!record || typeof record !== "object") return false;
+  const statusWarga = String(record.status_warga || record.status || "")
+    .trim()
+    .toLowerCase();
+  const domisili = String(record.status_domisili || "")
+    .trim()
+    .toLowerCase();
+
+  if (
+    statusWarga === "nonaktif" ||
+    statusWarga === "tidak aktif" ||
+    statusWarga === "inactive" ||
+    statusWarga === "meninggal" ||
+    statusWarga === "pindah"
+  ) {
+    return false;
+  }
+
+  if (domisili === "meninggal" || domisili === "pindah") {
+    return false;
+  }
+
+  return true;
+};
+
+const validateStrongPassword = (pwd) => {
+  const value = String(pwd || "");
+  if (!value) {
+    return "Password wajib diisi.";
+  }
+  if (!/[A-Z]/.test(value)) {
+    return "Password harus mengandung huruf besar.";
+  }
+  if (!/[a-z]/.test(value)) {
+    return "Password harus mengandung huruf kecil.";
+  }
+  if (!/[0-9]/.test(value)) {
+    return "Password harus mengandung angka.";
+  }
+  if (!/[^A-Za-z0-9\s]/.test(value)) {
+    return "Password harus mengandung tanda baca.";
+  }
+  return "";
 };
 
 const sendTokenViaFonnte = async (targetPhone, token) => {
@@ -69,28 +129,130 @@ const sendTokenViaFonnte = async (targetPhone, token) => {
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok || data?.status === false) {
-    throw new Error(data?.reason || data?.message || "Gagal mengirim WA via Fonnte.");
+    throw new Error(
+      data?.reason || data?.message || "Gagal mengirim WA via Fonnte."
+    );
   }
 
   return data;
 };
 
+const checkClientSubscriptionActive = async (userRecord, stateAuth) => {
+  const clientId = String(
+    userRecord?.id_client ||
+      userRecord?.idClient ||
+      stateAuth?.idClient ||
+      ""
+  ).trim();
+
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
+  const parseDateValue = (val) => {
+    if (!val) return null;
+    if (typeof val?.toDate === "function") return val.toDate();
+    if (val instanceof Date) return val;
+    const d = new Date(val);
+    return Number.isNaN(d.getTime()) ? null : d;
+  };
+
+  let clientDocData = null;
+
+  if (clientId) {
+    try {
+      const directSnap = await getDoc(doc(db, "clients", clientId));
+      if (directSnap.exists()) {
+        clientDocData = directSnap.data();
+      } else {
+        const clientsSnap = await getDocs(collection(db, "clients"));
+        const found = clientsSnap.docs.find((d) => {
+          const data = d.data() || {};
+          return (
+            d.id === clientId ||
+            String(data.id_client || data.id || "").trim() === clientId
+          );
+        });
+        if (found) {
+          clientDocData = found.data();
+        }
+      }
+    } catch (err) {
+      console.error("Gagal memeriksa status klient:", err);
+    }
+  }
+
+  const targetObj = clientDocData || userRecord || {};
+  const rawStatus = String(
+    targetObj.status_client ||
+      targetObj.status_langganan ||
+      targetObj.status ||
+      ""
+  )
+    .trim()
+    .toLowerCase();
+
+  if (
+    rawStatus === "tidak aktif" ||
+    rawStatus === "nonaktif" ||
+    rawStatus === "inactive" ||
+    rawStatus === "expired" ||
+    rawStatus === "kadaluarsa" ||
+    rawStatus === "suspended"
+  ) {
+    return false;
+  }
+
+  const endDateRaw =
+    targetObj.date_akhirpakai ||
+    targetObj.tanggal_berakhir ||
+    targetObj.masa_aktif_sampai ||
+    userRecord?.date_akhirpakai;
+
+  const endDate = parseDateValue(endDateRaw);
+  if (endDate) {
+    endDate.setHours(23, 59, 59, 999);
+    if (Date.now() > endDate.getTime()) {
+      return false;
+    }
+  }
+
+  const startDateRaw = targetObj.date_awalpakai || userRecord?.date_awalpakai;
+  const startDate = parseDateValue(startDateRaw);
+  if (startDate) {
+    startDate.setHours(0, 0, 0, 0);
+    if (startDate.getTime() > todayStart.getTime() + 86400000 * 3650) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
 const LoginPage = () => {
+  const [loginAs, setLoginAs] = useState("user"); // "user" | "client"
   const [formData, setFormData] = useState({
-    username: "",
+    identifier: "",
     password: "",
   });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const dispatch = useAppDispatch();
-  const { loginWithFirebase } = useAppContext();
+  const { state, loginWithFirebase } = useAppContext();
 
   const handleInputChange = (e) => {
     setFormData({
       ...formData,
       [e.target.name]: e.target.value,
     });
+  };
+
+  const handleLoginModeChange = (mode) => {
+    setLoginAs(mode);
+    setFormData((prev) => ({
+      ...prev,
+      identifier: "",
+    }));
   };
 
   const loadRolePermissionsFromFirebase = async (rawLevel) => {
@@ -100,7 +262,6 @@ const LoginPage = () => {
 
     dispatch({ type: "UPDATE_PERMISSIONS", payload: allPermissions });
 
-    // Superadmin mendapat akses penuh ke seluruh menu
     if (roleKey === "superadmin") {
       const fullAccess = {};
       Object.keys(allPermissions).forEach((menuId) => {
@@ -117,24 +278,249 @@ const LoginPage = () => {
     return { roleKey, menuPermissions };
   };
 
-  const openTokenVerificationPopup = async (phoneNumber, generatedToken, expiresAt) => {
+  const findActiveResidentByPhone = async (rawPhone) => {
+    const variants = getPhoneVariants(rawPhone);
+    const [wargaSnap, kkSnap, usersSnap] = await Promise.all([
+      getDocs(collection(db, "wargaData")),
+      getDocs(collection(db, "kkData")),
+      getDocs(collection(db, "users")),
+    ]);
+
+    const wargaMatches = wargaSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((w) => {
+        const wVariants = getPhoneVariants(w.no_telepon || w.no_hp || w.hp);
+        for (const v of variants) {
+          if (wVariants.has(v)) return true;
+        }
+        return false;
+      });
+
+    const activeWarga = wargaMatches.find((w) => isRecordActiveResident(w));
+    if (activeWarga) {
+      return {
+        isActiveResident: true,
+        phone: normalizePhoneNumber(rawPhone),
+        wargaDoc: activeWarga,
+      };
+    }
+
+    const kkMatches = kkSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((k) => {
+        const kVariants = getPhoneVariants(k.no_hp || k.no_telepon || k.hp);
+        for (const v of variants) {
+          if (kVariants.has(v)) return true;
+        }
+        return false;
+      });
+
+    const activeKK = kkMatches.find((k) => isRecordActiveResident(k));
+    if (activeKK) {
+      return {
+        isActiveResident: true,
+        phone: normalizePhoneNumber(rawPhone),
+        kkDoc: activeKK,
+      };
+    }
+
+    const userMatches = usersSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((u) => {
+        const uVariants = getPhoneVariants(u.hp || u.no_hp || u.no_telepon);
+        for (const v of variants) {
+          if (uVariants.has(v)) return true;
+        }
+        return false;
+      });
+
+    const activeUser = userMatches.find((u) => isRecordActiveResident(u));
+    if (activeUser) {
+      return {
+        isActiveResident: true,
+        phone: normalizePhoneNumber(rawPhone),
+        userDoc: activeUser,
+      };
+    }
+
+    return {
+      isActiveResident: false,
+      phone: normalizePhoneNumber(rawPhone),
+    };
+  };
+
+  const saveVerifiedPasswordForPhone = async (rawPhone, newPassword) => {
+    const variants = getPhoneVariants(rawPhone);
+    const normalizedPhone = normalizePhoneNumber(rawPhone);
+    const now = new Date();
+
+    const [usersSnap, wargaSnap, kkSnap] = await Promise.all([
+      getDocs(collection(db, "users")),
+      getDocs(collection(db, "wargaData")),
+      getDocs(collection(db, "kkData")),
+    ]);
+
+    const matchedUsers = usersSnap.docs.filter((d) => {
+      const data = d.data() || {};
+      const uVariants = getPhoneVariants(data.hp || data.no_hp || data.username);
+      for (const v of variants) {
+        if (uVariants.has(v)) return true;
+      }
+      return false;
+    });
+
+    for (const userDocSnap of matchedUsers) {
+      await updateDoc(doc(db, "users", userDocSnap.id), {
+        password: newPassword,
+        hp: userDocSnap.data()?.hp || normalizedPhone,
+        no_hp_terverifikasi: true,
+        updatedAt: now,
+      });
+    }
+
+    const matchedWarga = wargaSnap.docs.filter((d) => {
+      const data = d.data() || {};
+      const wVariants = getPhoneVariants(data.no_telepon || data.no_hp || data.hp);
+      for (const v of variants) {
+        if (wVariants.has(v)) return true;
+      }
+      return false;
+    });
+
+    for (const wargaDocSnap of matchedWarga) {
+      await updateDoc(doc(db, "wargaData", wargaDocSnap.id), {
+        password: newPassword,
+        no_hp_terverifikasi: true,
+        updatedAt: now,
+      });
+    }
+
+    const matchedKK = kkSnap.docs.filter((d) => {
+      const data = d.data() || {};
+      const kVariants = getPhoneVariants(data.no_hp || data.no_telepon || data.hp);
+      for (const v of variants) {
+        if (kVariants.has(v)) return true;
+      }
+      return false;
+    });
+
+    for (const kkDocSnap of matchedKK) {
+      await updateDoc(doc(db, "kkData", kkDocSnap.id), {
+        password: newPassword,
+        no_hp_terverifikasi: true,
+        updatedAt: now,
+      });
+    }
+
+    localStorage.setItem(
+      "sirtu_verified_phone",
+      JSON.stringify({
+        phone: normalizedPhone,
+        verifiedAt: now.toISOString(),
+      })
+    );
+  };
+
+  const openPasswordCreationPopup = async (phoneNumber) => {
+    const pwdResult = await Swal.fire({
+      title: "Buat Password",
+      html: `
+        <div style="text-align:left;font-size:13.5px;line-height:1.5">
+          <p style="margin-bottom:8px">No. HP <b>+${phoneNumber}</b> terverifikasi. Silakan buat password akun Anda.</p>
+          <div style="background:#fef3c7;border:1px solid #fcd34d;color:#92400e;padding:8px 10px;border-radius:8px;margin-bottom:12px;font-size:12.5px">
+            <b>Catatan:</b> Password harus mengandung huruf besar, huruf kecil, angka dan tanda baca.
+          </div>
+          <label style="display:block;font-weight:600;margin-bottom:4px">Password</label>
+          <input
+            id="swal-new-password"
+            type="password"
+            placeholder="Masukkan password"
+            style="width:100%;padding:9px 12px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:10px;font-size:14px"
+          />
+          <label style="display:block;font-weight:600;margin-bottom:4px">Ulangi Password</label>
+          <input
+            id="swal-repeat-password"
+            type="password"
+            placeholder="Ulangi password"
+            style="width:100%;padding:9px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:14px"
+          />
+        </div>
+      `,
+      confirmButtonText: "Simpan Password",
+      cancelButtonText: "Batal",
+      showCancelButton: true,
+      allowOutsideClick: false,
+      preConfirm: () => {
+        const pwdVal =
+          document.getElementById("swal-new-password")?.value || "";
+        const repeatPwdVal =
+          document.getElementById("swal-repeat-password")?.value || "";
+
+        const ruleError = validateStrongPassword(pwdVal);
+        if (ruleError) {
+          Swal.showValidationMessage(
+            `${ruleError} Password harus mengandung huruf besar, huruf kecil, angka dan tanda baca.`
+          );
+          return false;
+        }
+
+        if (pwdVal !== repeatPwdVal) {
+          Swal.showValidationMessage("Password yang anda masukkan tidak sama.");
+          return false;
+        }
+
+        return pwdVal;
+      },
+    });
+
+    if (!pwdResult.isConfirmed || !pwdResult.value) return;
+
+    Swal.fire({
+      title: "Menyimpan Password...",
+      allowOutsideClick: false,
+      didOpen: () => {
+        Swal.showLoading();
+      },
+    });
+
+    await saveVerifiedPasswordForPhone(phoneNumber, pwdResult.value);
+
+    await Swal.fire({
+      icon: "success",
+      title: "Verifikasi No HP Sukses",
+      text: "Verifikasi No HP Sukses",
+      confirmButtonText: "Kembali ke Login",
+    });
+
+    setLoginAs("user");
+    setFormData({
+      identifier: phoneNumber,
+      password: "",
+    });
+  };
+
+  const openTokenVerificationPopup = async (
+    phoneNumber,
+    generatedToken,
+    expiresAt
+  ) => {
     const verifyResult = await Swal.fire({
-      title: "Verifikasi 6 Token",
+      title: "Verifikasi Token WA",
       html: `
         <div style="text-align:left;font-size:14px;line-height:1.5">
-          <p style="margin-bottom:8px">Token (6 huruf & angka acak) telah dikirim ke WhatsApp <b>+${phoneNumber}</b>.</p>
-          <p style="margin-bottom:12px;color:#b91c1c;font-weight:600">Masa berlaku token: 5 menit. Lebih dari 5 menit token tidak dapat digunakan.</p>
+          <p style="margin-bottom:8px">Token 6 digit telah dikirim ke WhatsApp <b>+${phoneNumber}</b>.</p>
+          <p style="margin-bottom:12px;color:#b91c1c;font-size:12.5px">Berlaku selama 5 menit.</p>
           <input
             id="swal-token-input"
             type="text"
             maxlength="6"
             autocomplete="off"
-            placeholder="Masukkan 6 karakter token"
+            placeholder="Masukkan 6 digit token"
             style="width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:16px;letter-spacing:4px;text-transform:uppercase;text-align:center"
           />
         </div>
       `,
-      confirmButtonText: "Verifikasi Token",
+      confirmButtonText: "Verifikasi",
       cancelButtonText: "Batal",
       showCancelButton: true,
       allowOutsideClick: false,
@@ -144,20 +530,24 @@ const LoginPage = () => {
           .trim()
           .toUpperCase();
 
-        if (Date.now() > expiresAt) {
+        if (!enteredToken) {
           Swal.showValidationMessage(
-            "Token sudah kadaluarsa (lebih dari 5 menit) dan tidak dapat digunakan."
+            "Token yang dimasukan salah, pastikan Token Benar"
           );
           return false;
         }
 
-        if (enteredToken.length !== 6) {
-          Swal.showValidationMessage("Token harus terdiri dari 6 karakter.");
+        if (Date.now() > expiresAt) {
+          Swal.showValidationMessage(
+            "Token yang dimasukan salah, pastikan Token Benar"
+          );
           return false;
         }
 
         if (enteredToken !== generatedToken) {
-          Swal.showValidationMessage("Token tidak sesuai. Silakan periksa kembali.");
+          Swal.showValidationMessage(
+            "Token yang dimasukan salah, pastikan Token Benar"
+          );
           return false;
         }
 
@@ -169,37 +559,22 @@ const LoginPage = () => {
       if (Date.now() > expiresAt) {
         await Swal.fire({
           icon: "error",
-          title: "Token Kadaluarsa",
-          text: "Token berlaku maksimal 5 menit. Lebih dari 5 menit token tidak dapat digunakan.",
+          title: "Token Salah",
+          text: "Token yang dimasukan salah, pastikan Token Benar",
         });
         return;
       }
 
-      localStorage.setItem(
-        "sirtu_verified_phone",
-        JSON.stringify({
-          phone: phoneNumber,
-          verifiedAt: new Date().toISOString(),
-        })
-      );
-
-      await Swal.fire({
-        icon: "success",
-        title: "Verifikasi Berhasil",
-        text: `Nomor HP +${phoneNumber} berhasil diverifikasi.`,
-        timer: 1800,
-        showConfirmButton: false,
-      });
+      await openPasswordCreationPopup(phoneNumber);
     }
   };
 
   const handleOpenPhoneVerification = async () => {
     const phonePopup = await Swal.fire({
-      title: "Verifikasi No.HP",
+      title: "Verifikasi No HP",
       html: `
         <div style="text-align:left;font-size:14px;line-height:1.5">
-          <p style="margin-bottom:8px">Masukkan nomor HP aktif yang terhubung dengan WhatsApp.</p>
-          <p style="margin-bottom:12px;color:#4b5563">Sistem akan mengirimkan <b>6 token acak</b> (kombinasi huruf dan angka). Token hanya berlaku selama <b>5 menit</b>.</p>
+          <p style="margin-bottom:10px">Masukkan No HP Anda untuk mengecek status penduduk aktif dan mengirim 6 digit token via WA.</p>
           <input
             id="swal-phone-input"
             type="tel"
@@ -208,7 +583,7 @@ const LoginPage = () => {
           />
         </div>
       `,
-      confirmButtonText: "Kirim",
+      confirmButtonText: "Kirim Token",
       cancelButtonText: "Batal",
       showCancelButton: true,
       allowOutsideClick: false,
@@ -216,22 +591,21 @@ const LoginPage = () => {
         const rawVal = document.getElementById("swal-phone-input")?.value || "";
         const normalized = normalizePhoneNumber(rawVal);
         if (!normalized || normalized.length < 9) {
-          Swal.showValidationMessage("Masukkan nomor HP yang valid.");
+          Swal.showValidationMessage("Masukkan No HP yang valid.");
           return false;
         }
-        return normalized;
+        return rawVal.trim();
       },
     });
 
     if (!phonePopup.isConfirmed || !phonePopup.value) return;
 
-    const targetPhone = phonePopup.value;
-    const token = generateRandomAlphanumericToken(6);
-    const expiresAt = Date.now() + TOKEN_EXPIRY_MS;
+    const rawPhoneInput = phonePopup.value;
+    const targetPhone = normalizePhoneNumber(rawPhoneInput);
 
     Swal.fire({
-      title: "Mengirim Token...",
-      text: `Mengirim 6 token ke +${targetPhone} via Fonnte`,
+      title: "Memeriksa No HP...",
+      text: "Mengecek status penduduk aktif",
       allowOutsideClick: false,
       didOpen: () => {
         Swal.showLoading();
@@ -239,14 +613,34 @@ const LoginPage = () => {
     });
 
     try {
+      const checkResult = await findActiveResidentByPhone(rawPhoneInput);
+
+      if (!checkResult.isActiveResident) {
+        await Swal.fire({
+          icon: "warning",
+          title: "Penduduk Tidak Terdaftar",
+          text: "Anda tidak terdaftar dalam warga kependudukan, hubungi Ketua RT untuk mendata Anda terlebih dahulu",
+        });
+        return;
+      }
+
+      const token = generateRandomAlphanumericToken(6);
+      const expiresAt = Date.now() + TOKEN_EXPIRY_MS;
+
+      Swal.update({
+        title: "Mengirim Token...",
+        text: `Mengirim 6 digit token ke WA +${targetPhone}`,
+      });
+
       await sendTokenViaFonnte(targetPhone, token);
       Swal.close();
+
       await openTokenVerificationPopup(targetPhone, token, expiresAt);
     } catch (err) {
       await Swal.fire({
         icon: "error",
-        title: "Gagal Mengirim Token",
-        text: err?.message || "Terjadi kesalahan saat mengirim WA melalui Fonnte.",
+        title: "Gagal Memproses Verifikasi",
+        text: err?.message || "Terjadi kesalahan saat memverifikasi No HP.",
       });
     }
   };
@@ -257,9 +651,23 @@ const LoginPage = () => {
 
     try {
       const userData = await loginWithFirebase(
-        formData.username,
+        formData.identifier,
         formData.password
       );
+
+      const isClientActive = await checkClientSubscriptionActive(
+        userData,
+        state?.auth
+      );
+
+      if (!isClientActive) {
+        await Swal.fire({
+          icon: "error",
+          title: "Langganan Tidak Aktif",
+          text: "Anda tidak bisa mendapat layanan, dikarenakan RT anda sudah tidak berlangganan layanan aplikasi RT (SIRTU)/masa langganan kadaluwarsa, hubungi Ketua RT Anda",
+        });
+        return;
+      }
 
       const { roleKey, menuPermissions } = await loadRolePermissionsFromFirebase(
         userData.level
@@ -268,6 +676,7 @@ const LoginPage = () => {
       const enrichedUser = {
         ...userData,
         level: roleKey,
+        login_mode: loginAs,
       };
 
       dispatch({ type: "SET_USER", payload: enrichedUser });
@@ -299,10 +708,18 @@ const LoginPage = () => {
 
       window.location.href = "/dashboard";
     } catch (error) {
-      Swal.fire({
+      const msg = String(error?.message || "");
+      const isInactiveClientError =
+        msg.toLowerCase().includes("langganan") ||
+        msg.toLowerCase().includes("kadaluwarsa") ||
+        msg.toLowerCase().includes("tidak aktif");
+
+      await Swal.fire({
         icon: "error",
-        title: "Login Gagal!",
-        text: error.message || "Username atau password salah",
+        title: isInactiveClientError ? "Langganan Tidak Aktif" : "Login Gagal!",
+        text: isInactiveClientError
+          ? "Anda tidak bisa mendapat layanan, dikarenakan RT anda sudah tidak berlangganan layanan aplikasi RT (SIRTU)/masa langganan kadaluwarsa, hubungi Ketua RT Anda"
+          : "Password tidak sesuai, pastikan password yang anda entry benar",
       });
     } finally {
       setLoading(false);
@@ -347,18 +764,95 @@ const LoginPage = () => {
           </div>
 
           {/* Login Form */}
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <div>
+              <span className="block text-sm font-medium text-gray-700 mb-2">
+                Login sebagai
+              </span>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleLoginModeChange("user")}
+                  className={`flex items-center gap-3 p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                    loginAs === "user"
+                      ? "border-blue-500 bg-blue-50/80 shadow-sm"
+                      : "border-gray-200 bg-white hover:border-gray-300"
+                  }`}
+                >
+                  <div
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                      loginAs === "user"
+                        ? "bg-blue-600 text-white"
+                        : "bg-gray-100 text-gray-600"
+                    }`}
+                  >
+                    <User className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div
+                      className={`text-sm font-semibold ${
+                        loginAs === "user" ? "text-blue-900" : "text-gray-800"
+                      }`}
+                    >
+                      User
+                    </div>
+                    <div className="text-xs text-gray-500 truncate">
+                      Masuk dengan No HP
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleLoginModeChange("client")}
+                  className={`flex items-center gap-3 p-3.5 rounded-xl border-2 text-left transition-all cursor-pointer ${
+                    loginAs === "client"
+                      ? "border-blue-500 bg-blue-50/80 shadow-sm"
+                      : "border-gray-200 bg-white hover:border-gray-300"
+                  }`}
+                >
+                  <div
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                      loginAs === "client"
+                        ? "bg-blue-600 text-white"
+                        : "bg-gray-100 text-gray-600"
+                    }`}
+                  >
+                    <Building2 className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div
+                      className={`text-sm font-semibold ${
+                        loginAs === "client"
+                          ? "text-blue-900"
+                          : "text-gray-800"
+                      }`}
+                    >
+                      Client
+                    </div>
+                    <div className="text-xs text-gray-500 truncate">
+                      Masuk dengan ID Client
+                    </div>
+                  </div>
+                </button>
+              </div>
+            </div>
+
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Username
+                {loginAs === "client" ? "ID Client" : "No HP"}
               </label>
               <input
                 type="text"
-                name="username"
-                value={formData.username}
+                name="identifier"
+                value={formData.identifier}
                 onChange={handleInputChange}
                 className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
-                placeholder="Masukkan username"
+                placeholder={
+                  loginAs === "client"
+                    ? "Masukkan ID Client"
+                    : "Masukkan No HP"
+                }
                 required
               />
             </div>
@@ -399,7 +893,7 @@ const LoginPage = () => {
               ) : (
                 <>
                   <LogIn className="w-5 h-5 mr-2" />
-                  Masuk
+                  Login
                 </>
               )}
             </motion.button>
@@ -410,7 +904,7 @@ const LoginPage = () => {
                 onClick={handleOpenPhoneVerification}
                 className="text-sm font-medium text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
               >
-                Verifikasi No.HP
+                Verifikasi No HP
               </button>
             </div>
           </form>

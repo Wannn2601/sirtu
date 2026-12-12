@@ -17,6 +17,7 @@ import {
   FileSpreadsheet,
   FileText,
   CaseUpper,
+  SendHorizonal,
 } from "lucide-react";
 import Swal from "sweetalert2";
 import * as XLSX from "xlsx";
@@ -88,6 +89,31 @@ const validatePasswordRules = (pwd) => {
   return "";
 };
 
+const isAllowedManageLevelAndPassword = (userObj) => {
+  const rawRoles = [
+    userObj?.level_akun,
+    userObj?.level_akses,
+    userObj?.level,
+    userObj?.role,
+  ]
+    .map((v) => String(v || "").trim().toLowerCase())
+    .filter(Boolean);
+
+  if (rawRoles.length === 0) return false;
+
+  return rawRoles.some(
+    (r) =>
+      r === "superadmin" ||
+      r === "super admin" ||
+      r === "pak rt" ||
+      r === "ketua rt" ||
+      r === "rt" ||
+      r === "sekretaris" ||
+      r === "sekretaris rt" ||
+      r === "sekretaris pkk"
+  );
+};
+
 const formatDateISO = (dateObj) => dateObj.toISOString().split("T")[0];
 
 const DataKKPage = () => {
@@ -99,6 +125,7 @@ const DataKKPage = () => {
   const [housingData, setHousingData] = useState([]);
   const [pekerjaanData, setPekerjaanData] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [sendingAllWarga, setSendingAllWarga] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("Keseluruhan");
   const [currentPage, setCurrentPage] = useState(1);
@@ -136,6 +163,8 @@ const DataKKPage = () => {
     }
     return null;
   })();
+
+  const canManageAccountLevelAndPassword = isAllowedManageLevelAndPassword(activeUser);
 
   const createInitialFormData = () => {
     const today = new Date();
@@ -331,6 +360,13 @@ const DataKKPage = () => {
       usersList.filter((u) => {
         if (!matchesClient(u.id_client)) return false;
         if (editingLinkedUserId && u.id === editingLinkedUserId) return false;
+        if (
+          editingKK &&
+          ((editingKK.id_kk && u.id_kk === editingKK.id_kk) ||
+            (editingKK.nomor_kk && u.no_kk === editingKK.nomor_kk))
+        ) {
+          return false;
+        }
         const uLvl = String(u.level_akun || u.level || "")
           .trim()
           .toLowerCase();
@@ -359,17 +395,18 @@ const DataKKPage = () => {
     return "";
   };
 
-  const createUserFromKK = async ({
+  const upsertUserFromKK = async ({
     namaKepalaKeluarga,
     levelAkses,
     password,
     noHp,
     kkRecord,
     now,
+    existingKKDoc = null,
+    isCreate = false,
   }) => {
     const namaClean = String(namaKepalaKeluarga || "").trim();
     const hpClean = String(noHp || "").trim();
-    const username = resolveUsernameFromPhoneOrRandom(hpClean);
     const levelLabel = String(levelAkses || "Warga").trim();
     const levelLower = levelLabel.toLowerCase();
     const alamatLengkap = formatAlamatLengkap(kkRecord);
@@ -384,38 +421,115 @@ const DataKKPage = () => {
       )
     );
 
-    const numericIds = usersList
-      .map((u) => Number(u.id))
-      .filter((n) => Number.isFinite(n));
-    const nextIntId =
-      numericIds.length > 0 ? Math.max(...numericIds) + 1 : Date.now();
+    const matchedUser =
+      usersList.find(
+        (u) =>
+          (existingKKDoc?.user_doc_id && u.id === existingKKDoc.user_doc_id) ||
+          (existingKKDoc?.id_user && u.id === existingKKDoc.id_user) ||
+          (kkRecord?.id_kk && u.id_kk === kkRecord.id_kk) ||
+          (kkRecord?.nomor_kk && u.no_kk === kkRecord.nomor_kk)
+      ) || null;
+
+    const username =
+      matchedUser?.username || resolveUsernameFromPhoneOrRandom(hpClean);
 
     const kelurahanVal =
-      kkRecord?.kelurahan || userData?.Kelurahan || userData?.kelurahan || "";
+      kkRecord?.kelurahan ||
+      matchedUser?.Kelurahan ||
+      userData?.Kelurahan ||
+      userData?.kelurahan ||
+      "";
     const negaraVal =
-      kkRecord?.negara || userData?.Negara || userData?.negara || "";
+      kkRecord?.negara ||
+      matchedUser?.Negara ||
+      userData?.Negara ||
+      userData?.negara ||
+      "";
     const provinsiVal =
-      kkRecord?.provinsi || userData?.Provinsi || userData?.provinsi || "";
-    const rtVal = kkRecord?.rt || userData?.RT || userData?.rt || "";
-    const rwVal = kkRecord?.rw || userData?.RW || userData?.rw || "";
+      kkRecord?.provinsi ||
+      matchedUser?.Provinsi ||
+      userData?.Provinsi ||
+      userData?.provinsi ||
+      "";
+    const rtVal =
+      kkRecord?.rt || matchedUser?.RT || userData?.RT || userData?.rt || "";
+    const rwVal =
+      kkRecord?.rw || matchedUser?.RW || userData?.RW || userData?.rw || "";
     const kabKotaVal =
-      kkRecord?.kabupaten_kota || userData?.kabupaten_kota || "";
-    const kecamatanVal = kkRecord?.kecamatan || userData?.kecamatan || "";
+      kkRecord?.kabupaten_kota ||
+      matchedUser?.kabupaten_kota ||
+      userData?.kabupaten_kota ||
+      "";
+    const kecamatanVal =
+      kkRecord?.kecamatan ||
+      matchedUser?.kecamatan ||
+      userData?.kecamatan ||
+      "";
     const wilayahAdmVal =
       kkRecord?.wilayah_administratif ||
+      matchedUser?.wilayah_administratif ||
       userData?.wilayah_administratif ||
       activeUser?.wilayah_administratif ||
       "";
     const idClientVal =
       kkRecord?.id_client ||
+      matchedUser?.id_client ||
       state?.auth?.idClient ||
       userData?.id_client ||
       activeUser?.id_client ||
       "";
     const websiteVal =
-      kkRecord?.website || userData?.website || activeUser?.website || "";
+      kkRecord?.website ||
+      matchedUser?.website ||
+      userData?.website ||
+      activeUser?.website ||
+      "";
     const logoUrlVal =
-      kkRecord?.logo_url || userData?.logo_url || activeUser?.logo_url || "";
+      kkRecord?.logo_url ||
+      matchedUser?.logo_url ||
+      userData?.logo_url ||
+      activeUser?.logo_url ||
+      "";
+
+    if (matchedUser?.id) {
+      const updateUserPayload = {
+        Kelurahan: kelurahanVal,
+        Negara: negaraVal,
+        Provinsi: provinsiVal,
+        RT: rtVal,
+        RW: rwVal,
+        alamat: alamatLengkap,
+        kepala_keluarga: namaClean,
+        nama_pemilik_akun: namaClean,
+        level_akun: levelLabel,
+        level: levelLower,
+        hp: hpClean,
+        id_kk: kkRecord?.id_kk || matchedUser.id_kk || "",
+        no_kk: kkRecord?.nomor_kk || matchedUser.no_kk || "",
+        kabupaten_kota: kabKotaVal,
+        kecamatan: kecamatanVal,
+        nama: namaClean,
+        username,
+        updatedAt: now,
+      };
+
+      if (password) {
+        updateUserPayload.password = password;
+      }
+
+      await firestoreService.update("users", matchedUser.id, updateUserPayload);
+      return matchedUser.id;
+    }
+
+    if (!isCreate && !password && levelLabel === "Warga") {
+      return existingKKDoc?.user_doc_id || null;
+    }
+
+    const numericIds = usersList
+      .map((u) => Number(u.id))
+      .filter((n) => Number.isFinite(n));
+    const nextIntId =
+      numericIds.length > 0 ? Math.max(...numericIds) + 1 : Date.now();
 
     const userPayload = {
       Kelurahan: kelurahanVal,
@@ -442,10 +556,10 @@ const DataKKPage = () => {
       kecamatan: kecamatanVal,
       logo_url: logoUrlVal,
       nama: namaClean,
-      password: password,
+      password: password || existingKKDoc?.password || "",
       status: "aktif",
       updatedAt: now,
-      username: username,
+      username,
       website: websiteVal,
       wilayah_administratif: wilayahAdmVal,
     };
@@ -454,11 +568,32 @@ const DataKKPage = () => {
     return createdDoc?.id || null;
   };
 
+  const getNextIdWargaForKK = (kkId, currentWargaList = wargaList) => {
+    const cleanKKId = String(kkId || `KK${Date.now()}`).trim();
+    const existingNums = currentWargaList
+      .filter(
+        (w) =>
+          String(w.id_kk || "").trim() === cleanKKId ||
+          String(w.id_warga || "")
+            .trim()
+            .startsWith(`${cleanKKId}.`)
+      )
+      .map((w) => {
+        const parts = String(w.id_warga || "").split(".");
+        return Number.parseInt(parts[1], 10);
+      })
+      .filter((n) => Number.isFinite(n));
+
+    const nextNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 1;
+    return `${cleanKKId}.${String(nextNum).padStart(2, "0")}`;
+  };
+
   const buildWargaPayloadFromKK = ({
     kkRecord,
     wargaFields,
     now,
     existingWarga,
+    customIdWarga,
   }) => {
     const alamatGabungan = [
       String(kkRecord.alamat || "").trim(),
@@ -490,44 +625,56 @@ const DataKKPage = () => {
     const alamatLainVal =
       statusDomisiliVal !== "Tinggal" ? wargaFields?.alamat_lain || "" : "";
 
-    const targetIdKK = existingWarga?.id_kk || kkRecord.id_kk || `KK${Date.now()}`;
+    const targetIdKK =
+      existingWarga?.id_kk || kkRecord.id_kk || `KK${Date.now()}`;
+
+    const resolvedIdWarga =
+      customIdWarga || existingWarga?.id_warga || `${targetIdKK}.01`;
 
     return {
-      agama: wargaFields?.agama || "Islam",
+      agama: wargaFields?.agama || existingWarga?.agama || "Islam",
       alamat_lain: alamatLainVal,
       alamat_tinggal: alamatGabungan,
       hubungan_kk: hubunganKeluargaVal,
       hubungan_lainnya: hubunganLainnyaVal,
       id_kk: targetIdKK,
-      id_warga: existingWarga?.id_warga || `${targetIdKK}.01`,
-      jenis_kelamin: wargaFields?.jenis_kelamin || "Laki-laki",
+      id_warga: resolvedIdWarga,
+      jenis_kelamin:
+        wargaFields?.jenis_kelamin || existingWarga?.jenis_kelamin || "Laki-laki",
       kabupaten_kota: kkRecord.kabupaten_kota || "",
       kecamatan: kkRecord.kecamatan || "",
       kelurahan: kkRecord.kelurahan || "",
-      kewarganegaraan: wargaFields?.kewarganegaraan || "WNI",
-      nama: kkRecord.nama_kepala_keluarga || "",
-      nama_kepala_keluarga: kkRecord.nama_kepala_keluarga || "",
+      kewarganegaraan:
+        wargaFields?.kewarganegaraan || existingWarga?.kewarganegaraan || "WNI",
+      nama: toUpperNama(kkRecord.nama_kepala_keluarga || ""),
+      nama_kepala_keluarga: toUpperNama(kkRecord.nama_kepala_keluarga || ""),
       negara: kkRecord.negara || "",
-      nik: String(wargaFields?.nik || "").trim(),
+      nik: String(wargaFields?.nik || existingWarga?.nik || "").trim(),
       no_kk: kkRecord.nomor_kk || "",
-      no_telepon: teleponClean || "+62",
-      pekerjaan: wargaFields?.pekerjaan || "",
+      no_telepon: teleponClean || existingWarga?.no_telepon || "+62",
+      pekerjaan: wargaFields?.pekerjaan || existingWarga?.pekerjaan || "",
       provinsi: kkRecord.provinsi || "",
       rt: kkRecord.rt || "",
       rw: kkRecord.rw || "",
       status_domisili: statusDomisiliVal,
       status_hubungan_keluarga: hubunganKeluargaVal,
       status_kependudukan: statusKependudukanVal,
-      status_perkawinan: wargaFields?.status_perkawinan || "Kawin",
+      status_perkawinan:
+        wargaFields?.status_perkawinan ||
+        existingWarga?.status_perkawinan ||
+        "Kawin",
       status_warga: existingWarga?.status_warga || "Aktif",
-      tanggal_lahir: wargaFields?.tanggal_lahir || "",
+      tanggal_lahir:
+        wargaFields?.tanggal_lahir || existingWarga?.tanggal_lahir || "",
       tanggal_register:
         existingWarga?.tanggal_register ||
         kkRecord.tanggal_daftar_kk ||
         formatDateISO(new Date()),
       tanggal_selesai_tinggal: existingWarga?.tanggal_selesai_tinggal ?? null,
       tanggal_terbit_kk: kkRecord.tanggal_terbit || "",
-      tempat_lahir: String(wargaFields?.tempat_lahir || "").trim(),
+      tempat_lahir: String(
+        wargaFields?.tempat_lahir || existingWarga?.tempat_lahir || ""
+      ).trim(),
       username: usernameWarga,
       updatedAt: now,
     };
@@ -566,6 +713,133 @@ const DataKKPage = () => {
         ...wargaPayload,
         createdAt: now,
       });
+    }
+  };
+
+  const handleSendAllToWarga = async () => {
+    if (!Array.isArray(sortedData) || sortedData.length === 0) {
+      Swal.fire(
+        "Info",
+        "Tidak ada data KK untuk dikirim ke Data Warga.",
+        "info"
+      );
+      return;
+    }
+
+    const confirmSendAll = await Swal.fire({
+      title: "Kirim Semua Data KK ke Data Warga?",
+      text: `${sortedData.length} data KK akan diproses ke Data Warga (data yang sudah terdaftar akan dilewati).`,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Ya, Kirim Semua",
+      cancelButtonText: "Batal",
+      confirmButtonColor: "#16a34a",
+      cancelButtonColor: "#6b7280",
+    });
+
+    if (!confirmSendAll.isConfirmed) return;
+
+    try {
+      setSendingAllWarga(true);
+
+      let latestWarga = wargaList;
+      try {
+        const freshWarga = await firestoreService.getAll("wargaData");
+        if (Array.isArray(freshWarga)) {
+          latestWarga = freshWarga;
+        }
+      } catch (err) {
+        console.error("Error fetching latest wargaData:", err);
+      }
+
+      const workingWargaList = [...latestWarga];
+      const now = new Date();
+      let sentCount = 0;
+      let skippedCount = 0;
+
+      for (const kk of sortedData) {
+        const kkKey = String(kk.id_kk || kk.id || "").trim();
+        const namaKKUpper = toUpperNama(kk.nama_kepala_keluarga);
+        const noKKClean = String(kk.nomor_kk || "").trim();
+
+        const alreadyExists = workingWargaList.some(
+          (w) =>
+            (kkKey &&
+              String(w.id_kk || "").trim() === kkKey &&
+              toUpperNama(w.nama) === namaKKUpper) ||
+            (kkKey && String(w.id_warga || "").trim() === `${kkKey}.01`) ||
+            (noKKClean &&
+              String(w.no_kk || "").trim() === noKKClean &&
+              toUpperNama(w.nama) === namaKKUpper)
+        );
+
+        if (alreadyExists) {
+          skippedCount += 1;
+          continue;
+        }
+
+        const nextIdWarga = getNextIdWargaForKK(kkKey, workingWargaList);
+        const newWargaPayload = {
+          ...buildWargaPayloadFromKK({
+            kkRecord: {
+              ...kk,
+              id_kk: kkKey,
+              nama_kepala_keluarga: namaKKUpper,
+            },
+            wargaFields: {
+              status_hubungan_keluarga: "Kepala Keluarga",
+              status_perkawinan: "Kawin",
+              status_domisili: "Tinggal",
+              kewarganegaraan: "WNI",
+              agama: "Islam",
+              jenis_kelamin: "Laki-laki",
+            },
+            now,
+            customIdWarga: nextIdWarga,
+          }),
+          createdAt: now,
+        };
+
+        await firestoreService.add("wargaData", newWargaPayload);
+        workingWargaList.push(newWargaPayload);
+        sentCount += 1;
+
+        const totalWargaForKK = workingWargaList.filter(
+          (w) =>
+            (kkKey && String(w.id_kk || "").trim() === kkKey) ||
+            (noKKClean && String(w.no_kk || "").trim() === noKKClean)
+        ).length;
+
+        if (kk.id) {
+          await firestoreService.update("kkData", kk.id, {
+            jumlah_warga: Math.max(
+              Number(kk.jumlah_warga || 0),
+              totalWargaForKK
+            ),
+            updatedAt: now,
+          });
+        }
+      }
+
+      await Promise.all([loadWargaData(), loadKKData()]);
+
+      await Swal.fire({
+        title: "Selesai!",
+        html: `<div class="text-sm space-y-1">
+          <p>Berhasil dikirim ke Data Warga: <b>${sentCount}</b> data</p>
+          <p>Sudah ada / dilewati: <b>${skippedCount}</b> data</p>
+        </div>`,
+        icon: "success",
+      });
+    } catch (error) {
+      console.error("Error sending all KK to wargaData:", error);
+      Swal.fire(
+        "Error!",
+        "Terjadi kesalahan saat mengirim data ke Data Warga.",
+        "error"
+      );
+    } finally {
+      setSendingAllWarga(false);
     }
   };
 
@@ -667,6 +941,8 @@ const DataKKPage = () => {
       }
 
       const isCreating = !editingKK;
+      const trimmedPwd = String(formData.password || "");
+      const trimmedRepeatPwd = String(formData.ulang_password || "");
 
       if (isCreating) {
         const levelLimitError = validateLevelAksesLimit(formData.level_akses);
@@ -675,19 +951,42 @@ const DataKKPage = () => {
           return;
         }
 
-        const passwordError = validatePasswordRules(formData.password);
+        const passwordError = validatePasswordRules(trimmedPwd);
         if (passwordError) {
           Swal.fire("Password Tidak Valid!", passwordError, "warning");
           return;
         }
 
-        if (formData.password !== formData.ulang_password) {
+        if (trimmedPwd !== trimmedRepeatPwd) {
           Swal.fire(
             "Password Tidak Sama!",
             "Password dan Ulang Password harus sama.",
             "warning"
           );
           return;
+        }
+      } else if (canManageAccountLevelAndPassword) {
+        const levelLimitError = validateLevelAksesLimit(formData.level_akses);
+        if (levelLimitError) {
+          Swal.fire("Peringatan!", levelLimitError, "warning");
+          return;
+        }
+
+        if (trimmedPwd || trimmedRepeatPwd) {
+          const passwordError = validatePasswordRules(trimmedPwd);
+          if (passwordError) {
+            Swal.fire("Password Tidak Valid!", passwordError, "warning");
+            return;
+          }
+
+          if (trimmedPwd !== trimmedRepeatPwd) {
+            Swal.fire(
+              "Password Tidak Sama!",
+              "Password dan Ulang Password harus sama.",
+              "warning"
+            );
+            return;
+          }
         }
       }
 
@@ -746,7 +1045,7 @@ const DataKKPage = () => {
           tanggal_daftar_kk: formData.tanggal_daftar,
           tanggal_pindah: formData.tanggal_pindah || null,
           level_akses: formData.level_akses || "Warga",
-          password: formData.password,
+          password: trimmedPwd,
           keterangan: formData.keterangan || "",
           file_gambar: imageData || null,
           file_surat_kontrak: kontrakImageData || null,
@@ -768,13 +1067,15 @@ const DataKKPage = () => {
           updatedAt: now,
         };
 
-        const linkedUserDocId = await createUserFromKK({
+        const linkedUserDocId = await upsertUserFromKK({
           namaKepalaKeluarga: finalNamaKepala,
           levelAkses: formData.level_akses || "Warga",
-          password: formData.password,
+          password: trimmedPwd,
           noHp: formData.no_hp || "",
           kkRecord: newKKPayload,
           now,
+          existingKKDoc: null,
+          isCreate: true,
         });
 
         await firestoreService.add("kkData", {
@@ -788,6 +1089,15 @@ const DataKKPage = () => {
           now,
         });
       } else {
+        const resolvedLevelAkses = canManageAccountLevelAndPassword
+          ? formData.level_akses || editingKK.level_akses || "Warga"
+          : editingKK.level_akses || "Warga";
+
+        const resolvedPassword =
+          canManageAccountLevelAndPassword && trimmedPwd
+            ? trimmedPwd
+            : editingKK.password || "";
+
         const editPayload = {
           nomor_kk: formData.nomor_kk,
           no_hp: formData.no_hp || "",
@@ -799,6 +1109,8 @@ const DataKKPage = () => {
           tanggal_terbit: formData.tanggal_terbit,
           tanggal_daftar_kk: formData.tanggal_daftar,
           tanggal_pindah: formData.tanggal_pindah || null,
+          level_akses: resolvedLevelAkses,
+          password: resolvedPassword,
           keterangan: formData.keterangan || "",
           file_gambar: imageData || null,
           file_surat_kontrak: kontrakImageData || null,
@@ -818,7 +1130,24 @@ const DataKKPage = () => {
           updatedAt: now,
         };
 
-        await firestoreService.update("kkData", editingKK.id, editPayload);
+        let linkedUserDocId = editingKK.user_doc_id || null;
+        if (canManageAccountLevelAndPassword) {
+          linkedUserDocId = await upsertUserFromKK({
+            namaKepalaKeluarga: finalNamaKepala,
+            levelAkses: resolvedLevelAkses,
+            password: trimmedPwd || undefined,
+            noHp: formData.no_hp || "",
+            kkRecord: { ...editingKK, ...editPayload },
+            now,
+            existingKKDoc: editingKK,
+            isCreate: false,
+          });
+        }
+
+        await firestoreService.update("kkData", editingKK.id, {
+          ...editPayload,
+          ...(linkedUserDocId ? { user_doc_id: linkedUserDocId } : {}),
+        });
 
         await syncWargaOnEditKK({
           kkRecord: { ...editingKK, ...editPayload },
@@ -838,7 +1167,9 @@ const DataKKPage = () => {
         title: "Berhasil!",
         text: isCreating
           ? "Data KK, data users, dan data warga berhasil ditambahkan."
-          : "Data KK dan data warga berhasil diubah.",
+          : canManageAccountLevelAndPassword
+            ? "Data KK, data users, dan data warga berhasil diubah."
+            : "Data KK dan data warga berhasil diubah.",
         icon: "success",
       });
     } catch (error) {
@@ -896,12 +1227,34 @@ const DataKKPage = () => {
       console.error("Gagal memuat ulang wargaData saat edit:", err);
     }
 
+    let latestUsersList = usersList;
+    if (canManageAccountLevelAndPassword) {
+      try {
+        const freshUsers = await firestoreService.getAll("users");
+        if (Array.isArray(freshUsers)) {
+          latestUsersList = freshUsers;
+          setUsersList(freshUsers);
+        }
+      } catch (err) {
+        console.error("Gagal memuat ulang users saat edit:", err);
+      }
+    }
+
     const matchedWarga =
       latestWargaList.find(
         (w) =>
           (kk.id_kk && w.id_kk === kk.id_kk) ||
           (kk.id_kk && w.id_warga === `${kk.id_kk}.01`) ||
           (kk.nomor_kk && w.no_kk === kk.nomor_kk)
+      ) || null;
+
+    const matchedUser =
+      latestUsersList.find(
+        (u) =>
+          (kk.user_doc_id && u.id === kk.user_doc_id) ||
+          (kk.id_user && u.id === kk.id_user) ||
+          (kk.id_kk && u.id_kk === kk.id_kk) ||
+          (kk.nomor_kk && u.no_kk === kk.nomor_kk)
       ) || null;
 
     setEditingWarga(matchedWarga);
@@ -923,14 +1276,14 @@ const DataKKPage = () => {
       tanggal_daftar:
         kk.tanggal_daftar_kk || matchedWarga?.tanggal_register || "",
       tanggal_pindah: kk.tanggal_pindah || "",
-      level_akses: kk.level_akses || "Warga",
+      level_akses:
+        kk.level_akses || matchedUser?.level_akun || matchedUser?.level || "Warga",
       password: "",
       ulang_password: "",
       keterangan: kk.keterangan || "",
       file_gambar: kk.file_gambar || "",
       file_surat_kontrak: kk.file_surat_kontrak || "",
 
-      // Isi data warga dari dokumen wargaData yang berelasi
       nik: matchedWarga?.nik || "",
       jenis_kelamin: matchedWarga?.jenis_kelamin || "Laki-laki",
       tempat_lahir: matchedWarga?.tempat_lahir || "",
@@ -1538,118 +1891,129 @@ const DataKKPage = () => {
     </>
   );
 
-  const renderCreateUserFields = () => (
-    <>
-      <div className="md:col-span-2 pt-2 border-t border-gray-200">
-        <h3 className="text-sm font-bold text-gray-800 uppercase tracking-wide">
-          Akun User
-        </h3>
-      </div>
+  const renderUserFields = ({ isEdit = false } = {}) => {
+    if (isEdit && !canManageAccountLevelAndPassword) {
+      return null;
+    }
 
-      <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">
-          Level Akses
-        </label>
-        <select
-          value={formData.level_akses || "Warga"}
-          onChange={(e) =>
-            setFormData({ ...formData, level_akses: e.target.value })
-          }
-          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
-        >
-          {LEVEL_AKSES_OPTIONS.map((lvl) => (
-            <option key={lvl} value={lvl}>
-              {lvl}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">
-          Password
-        </label>
-        <div className="relative">
-          <input
-            required
-            type={showPassword ? "text" : "password"}
-            maxLength={15}
-            value={formData.password}
-            onChange={(e) =>
-              setFormData({ ...formData, password: e.target.value.slice(0, 15) })
-            }
-            className="w-full px-3 py-2 pr-10 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-            placeholder="Maks. 15 karakter (Aa1!)"
-          />
-          <button
-            type="button"
-            onClick={() => setShowPassword((prev) => !prev)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
-            title={showPassword ? "Sembunyikan password" : "Lihat password"}
-            aria-label={showPassword ? "Sembunyikan password" : "Lihat password"}
-          >
-            {showPassword ? (
-              <EyeOff className="w-4 h-4" />
-            ) : (
-              <Eye className="w-4 h-4" />
-            )}
-          </button>
+    return (
+      <>
+        <div className="md:col-span-2 pt-2 border-t border-gray-200">
+          <h3 className="text-sm font-bold text-gray-800 uppercase tracking-wide">
+            Akun User
+          </h3>
         </div>
-      </div>
 
-      <div className="md:col-span-2">
-        <label className="block text-sm font-medium text-gray-700 mb-1">
-          Ulang Password
-        </label>
-        <div className="relative">
-          <input
-            required
-            type={showRepeatPassword ? "text" : "password"}
-            maxLength={15}
-            value={formData.ulang_password}
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Level Akses
+          </label>
+          <select
+            value={formData.level_akses || "Warga"}
             onChange={(e) =>
-              setFormData({
-                ...formData,
-                ulang_password: e.target.value.slice(0, 15),
-              })
+              setFormData({ ...formData, level_akses: e.target.value })
             }
-            className="w-full px-3 py-2 pr-10 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-            placeholder="Ulangi password"
-          />
-          <button
-            type="button"
-            onClick={() => setShowRepeatPassword((prev) => !prev)}
-            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
-            title={
-              showRepeatPassword ? "Sembunyikan password" : "Lihat password"
-            }
-            aria-label={
-              showRepeatPassword ? "Sembunyikan password" : "Lihat password"
-            }
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
           >
-            {showRepeatPassword ? (
-              <EyeOff className="w-4 h-4" />
-            ) : (
-              <Eye className="w-4 h-4" />
-            )}
-          </button>
+            {LEVEL_AKSES_OPTIONS.map((lvl) => (
+              <option key={lvl} value={lvl}>
+                {lvl}
+              </option>
+            ))}
+          </select>
         </div>
-        <p className="mt-1 text-xs text-gray-600">
-          (PASSWORD maksimal 15 karakter yang mengandung huruf besar, huruf kecil
-          angka dan tanda baca)
-        </p>
-      </div>
 
-      <div className="md:col-span-2 bg-amber-50 border border-amber-300 rounded-lg p-3 text-xs text-amber-900">
-        <p className="font-bold tracking-wider mb-1">W A R N I N G :</p>
-        <p>Level Ketua RT dan Ketua PKK dalam 1 klient tidak boleh lebih dari 1.</p>
-        <p>
-          Level Sekretaris dan Bendahara dalam klient tidak boleh lebih dari 2.
-        </p>
-        <p>Level Warga : unliminited</p>
-      </div>
-    </>
-  );
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Password {isEdit ? "(Kosongkan jika tidak diubah)" : ""}
+          </label>
+          <div className="relative">
+            <input
+              required={!isEdit}
+              type={showPassword ? "text" : "password"}
+              maxLength={15}
+              value={formData.password}
+              onChange={(e) =>
+                setFormData({
+                  ...formData,
+                  password: e.target.value.slice(0, 15),
+                })
+              }
+              className="w-full px-3 py-2 pr-10 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+              placeholder="Maks. 15 karakter (Aa1!)"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
+              title={showPassword ? "Sembunyikan password" : "Lihat password"}
+              aria-label={showPassword ? "Sembunyikan password" : "Lihat password"}
+            >
+              {showPassword ? (
+                <EyeOff className="w-4 h-4" />
+              ) : (
+                <Eye className="w-4 h-4" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="md:col-span-2">
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Ulang Password {isEdit ? "(Kosongkan jika tidak diubah)" : ""}
+          </label>
+          <div className="relative">
+            <input
+              required={!isEdit}
+              type={showRepeatPassword ? "text" : "password"}
+              maxLength={15}
+              value={formData.ulang_password}
+              onChange={(e) =>
+                setFormData({
+                  ...formData,
+                  ulang_password: e.target.value.slice(0, 15),
+                })
+              }
+              className="w-full px-3 py-2 pr-10 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+              placeholder="Ulangi password"
+            />
+            <button
+              type="button"
+              onClick={() => setShowRepeatPassword((prev) => !prev)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
+              title={
+                showRepeatPassword ? "Sembunyikan password" : "Lihat password"
+              }
+              aria-label={
+                showRepeatPassword ? "Sembunyikan password" : "Lihat password"
+              }
+            >
+              {showRepeatPassword ? (
+                <EyeOff className="w-4 h-4" />
+              ) : (
+                <Eye className="w-4 h-4" />
+              )}
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-gray-600">
+            (PASSWORD maksimal 15 karakter yang mengandung huruf besar, huruf kecil
+            angka dan tanda baca)
+          </p>
+        </div>
+
+        <div className="md:col-span-2 bg-amber-50 border border-amber-300 rounded-lg p-3 text-xs text-amber-900">
+          <p className="font-bold tracking-wider mb-1">W A R N I N G :</p>
+          <p>
+            Level Ketua RT dan Ketua PKK dalam 1 klient tidak boleh lebih dari 1.
+          </p>
+          <p>
+            Level Sekretaris dan Bendahara dalam klient tidak boleh lebih dari 2.
+          </p>
+          <p>Level Warga : unliminited</p>
+        </div>
+      </>
+    );
+  };
 
   const renderCoreAndWargaFormFields = () => (
     <>
@@ -2394,7 +2758,7 @@ const DataKKPage = () => {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {renderCoreAndWargaFormFields()}
-                {renderCreateUserFields()}
+                {renderUserFields({ isEdit: false })}
 
                 <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -2492,7 +2856,7 @@ const DataKKPage = () => {
         </div>
       )}
 
-      {/* Edit Modal (field sama seperti tambah KK, tanpa level akun & password) */}
+      {/* Edit Modal */}
       {showEditModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto">
@@ -2516,6 +2880,7 @@ const DataKKPage = () => {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {renderCoreAndWargaFormFields()}
+                {renderUserFields({ isEdit: true })}
 
                 <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-gray-700 mb-1">
