@@ -1,31 +1,146 @@
 "use client"
+
+import { useState, useEffect, useMemo } from "react"
 import { motion } from "framer-motion"
-import { Users, FileText, Package, DollarSign, TrendingUp, Calendar, Bell, Activity, Database } from "lucide-react"
+import { Users, Database, Home, Wallet, Building2 } from "lucide-react"
 import { useAppState, useAppContext } from "../contexts/AppContext"
+import { firestoreService } from "../services/firebase"
 import Swal from "sweetalert2"
-import { useState, useEffect } from "react"
+
+const safeParseJSON = (raw) => {
+  if (!raw) return null
+  try {
+    return JSON.parse(raw)
+  } catch {
+    return null
+  }
+}
 
 const DashboardPage = () => {
   const state = useAppState()
   const { syncDummyDataToFirebase } = useAppContext()
 
-  const { auth } = state || {}
+  const [syncing, setSyncing] = useState(false)
+  const [loadingStats, setLoadingStats] = useState(true)
+  const [kkData, setKkData] = useState([])
+  const [wargaData, setWargaData] = useState([])
+  const [hunianData, setHunianData] = useState([])
+  const [laporanKeuanganData, setLaporanKeuanganData] = useState([])
+  const [usersList, setUsersList] = useState([])
+  const [storedUser, setStoredUser] = useState(null)
 
-  // DEBUG LOG
   useEffect(() => {
-    console.log("STATE >>>", state)
-    console.log("AUTH >>>", auth)
-  }, [state, auth])
+    if (typeof window === "undefined") return
+    const parsedUser = safeParseJSON(localStorage.getItem("app_user"))
+    setStoredUser(parsedUser)
+  }, [state?.auth])
 
-  // fallback dummy kalau userLevel kosong
-  const dummyAuth = {
-    user: { nama: "Dummy User" },
-    userLevel: "superadmin", // ganti sesuai role yang mau dites
+  const loadDashboardData = async () => {
+    try {
+      setLoadingStats(true)
+      const [kkRes, wargaRes, hunianRes, keuanganRes, usersRes] =
+        await Promise.all([
+          firestoreService.getAll("kkData"),
+          firestoreService.getAll("wargaData"),
+          firestoreService.getAll("hunian"),
+          firestoreService.getAll("laporanKeuangan"),
+          firestoreService.getAll("users"),
+        ])
+
+      setKkData(Array.isArray(kkRes) ? kkRes : [])
+      setWargaData(Array.isArray(wargaRes) ? wargaRes : [])
+
+      if (Array.isArray(hunianRes) && hunianRes.length > 0) {
+        setHunianData(hunianRes)
+      } else if (Array.isArray(state?.dataHunian?.data)) {
+        setHunianData(state.dataHunian.data)
+      } else {
+        setHunianData([])
+      }
+
+      setLaporanKeuanganData(Array.isArray(keuanganRes) ? keuanganRes : [])
+      setUsersList(Array.isArray(usersRes) ? usersRes : [])
+    } catch (error) {
+      console.error("Error loading dashboard stats:", error)
+    } finally {
+      setLoadingStats(false)
+    }
   }
 
-  const { user, userLevel } = auth?.user && auth?.userLevel ? auth : dummyAuth
+  useEffect(() => {
+    loadDashboardData()
+  }, [])
 
-  const [syncing, setSyncing] = useState(false)
+  useEffect(() => {
+    if (
+      Array.isArray(state?.dataHunian?.data) &&
+      state.dataHunian.data.length > 0
+    ) {
+      setHunianData(state.dataHunian.data)
+    }
+  }, [state?.dataHunian?.data])
+
+  const currentUser = useMemo(() => {
+    const contextUser =
+      state?.auth?.user && Object.keys(state.auth.user).length > 0
+        ? state.auth.user
+        : null
+
+    const baseUser = contextUser || storedUser || {}
+
+    const matchedFirestoreUser = usersList.find((u) => {
+      if (
+        baseUser?.id !== undefined &&
+        baseUser?.id !== null &&
+        u?.id !== undefined
+      ) {
+        return String(u.id) === String(baseUser.id)
+      }
+      if (baseUser?.username && u?.username) {
+        return (
+          String(u.username).toLowerCase() ===
+          String(baseUser.username).toLowerCase()
+        )
+      }
+      return false
+    })
+
+    return {
+      ...(matchedFirestoreUser || {}),
+      ...baseUser,
+    }
+  }, [state?.auth?.user, storedUser, usersList])
+
+  const levelAkses = useMemo(() => {
+    const rawLevel = currentUser?.level_akun || ""
+    return String(rawLevel).trim() || "-"
+  }, [currentUser])
+
+  useEffect(() => {
+    console.log("=== CEK LOG LEVEL USER ===")
+    console.log("state?.auth:", state?.auth)
+    console.log("state?.auth?.userLevel:", state?.auth?.userLevel)
+    console.log("currentUser:", currentUser)
+    console.log("currentUser?.level:", currentUser?.level)
+    console.log("currentUser?.level_akun:", currentUser?.level_akun)
+    console.log("levelAkses (hasil akhir):", levelAkses)
+    console.log("===========================")
+  }, [state?.auth, currentUser, levelAkses])
+
+  const namaKkLogin =
+    currentUser?.nama_kepala_keluarga ||
+    currentUser?.nama ||
+    currentUser?.username ||
+    "-"
+
+  const rt = currentUser?.rt || currentUser?.RT || "-"
+  const rw = currentUser?.rw || currentUser?.RW || "-"
+  const kelurahan = currentUser?.kelurahan || currentUser?.Kelurahan || "-"
+  const kabKota =
+    currentUser?.kabupaten_kota ||
+    currentUser?.kota ||
+    currentUser?.Kota ||
+    "-"
 
   const handleSyncToFirebase = async () => {
     const result = await Swal.fire({
@@ -43,6 +158,7 @@ const DashboardPage = () => {
       try {
         setSyncing(true)
         await syncDummyDataToFirebase()
+        await loadDashboardData()
 
         Swal.fire({
           icon: "success",
@@ -63,86 +179,331 @@ const DashboardPage = () => {
     }
   }
 
-  // --- FUNCTION GET DATA SESUAI ROLE ---
-  const getRoleSpecificStats = () => {
-    switch (userLevel) {
-      case "superadmin":
-        return [
-          { title: "Total Warga", value: "1,234", icon: Users, color: "bg-blue-500", change: "+12%" },
-          { title: "Surat Masuk", value: "45", icon: FileText, color: "bg-green-500", change: "+8%" },
-          { title: "Asset RT", value: "89", icon: Package, color: "bg-purple-500", change: "+5%" },
-          { title: "Iuran Bulan Ini", value: "Rp 12.5M", icon: DollarSign, color: "bg-orange-500", change: "+15%" },
-        ]
-      case "pak rt":
-        return [
-          { title: "Total Warga", value: "1,234", icon: Users, color: "bg-blue-500", change: "+12%" },
-          { title: "Surat Pending", value: "12", icon: FileText, color: "bg-yellow-500", change: "+3%" },
-          { title: "Kegiatan RT", value: "8", icon: Calendar, color: "bg-green-500", change: "+2%" },
-          { title: "Iuran Terkumpul", value: "Rp 8.2M", icon: DollarSign, color: "bg-orange-500", change: "+10%" },
-        ]
-      // tambahkan role lain sesuai kode kamu...
-      default:
-        return []
-    }
+  const formatRupiahNumber = (amount) => {
+    return new Intl.NumberFormat("id-ID", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    }).format(amount || 0)
   }
 
-  const stats = getRoleSpecificStats()
+  const metrics = useMemo(() => {
+    const jumlahKKTerdata = kkData.length
+    const jmlKKTetap = kkData.filter(
+      (kk) => (kk.status_kk || "").trim().toLowerCase() === "tetap",
+    ).length
+    const jmlKKTidakTetap = kkData.filter(
+      (kk) =>
+        (kk.status_kk || "").trim().toLowerCase() !== "tetap" &&
+        (kk.status_kk || "").trim() !== "",
+    ).length
+
+    const jmlhDataWarga = wargaData.length
+    const jmlWargaL = wargaData.filter((w) => {
+      const jk = (w.jenis_kelamin || "").trim().toLowerCase()
+      return jk === "laki-laki" || jk === "l"
+    }).length
+    const jmlWargaP = wargaData.filter((w) => {
+      const jk = (w.jenis_kelamin || "").trim().toLowerCase()
+      return jk === "perempuan" || jk === "p"
+    }).length
+
+    // Data Hunian & Peruntukan
+    const jml_hunian = hunianData.length
+    const peruntuk_tempat_tinggal = hunianData.filter(
+      (h) =>
+        (h.status_peruntukan || "").trim().toLowerCase() === "tempat tinggal",
+    ).length
+    const peruntuk_kost = hunianData.filter((h) => {
+      const p = (h.status_peruntukan || "").trim().toLowerCase()
+      return p === "kos" || p === "kost"
+    }).length
+    const peruntuk_kantor = hunianData.filter(
+      (h) => (h.status_peruntukan || "").trim().toLowerCase() === "kantor",
+    ).length
+
+    // Saldo Keuangan: IV. Saldo Kas (I - II) + III
+    const today = new Date()
+    const selectedYear = today.getFullYear()
+    const selectedMonth = String(today.getMonth() + 1).padStart(2, "0")
+    const selectedPembukuan = "RT"
+
+    const filteredBulanIni = laporanKeuanganData.filter((item) => {
+      if (!item.tanggal) return false
+      const [yearStr, monthStr] = String(item.tanggal).split("-")
+      const itemYear = Number.parseInt(yearStr, 10)
+      const pembukuan = (item.pembukuan || "").trim().toUpperCase()
+
+      return (
+        itemYear === selectedYear &&
+        monthStr === selectedMonth &&
+        pembukuan === selectedPembukuan
+      )
+    })
+
+    const totalPenerimaan = filteredBulanIni.reduce((sum, trans) => {
+      if (
+        trans.jenis_pembukuan === "Penerimaan" ||
+        Number(trans.penerimaan) > 0
+      ) {
+        const val =
+          Number(trans.pengeluaran) > 0
+            ? Number(trans.pengeluaran)
+            : Number(trans.penerimaan) || 0
+        return sum + val
+      }
+      return sum
+    }, 0)
+
+    const totalPengeluaran = filteredBulanIni.reduce((sum, trans) => {
+      if (
+        trans.jenis_pembukuan === "Pengeluaran" ||
+        Number(trans.pengeluaran) > 0
+      ) {
+        const val =
+          Number(trans.pengeluaran) > 0
+            ? Number(trans.pengeluaran)
+            : Number(trans.penerimaan) || 0
+        return sum + val
+      }
+      return sum
+    }, 0)
+
+    const currentMonthNum = Number.parseInt(selectedMonth, 10)
+    const lastMonth = currentMonthNum === 1 ? 12 : currentMonthNum - 1
+    const lastMonthYear = currentMonthNum === 1 ? selectedYear - 1 : selectedYear
+
+    const transaksiBulanSebelumnya = laporanKeuanganData.filter((item) => {
+      if (!item.tanggal) return false
+      const [yearStr, monthStr] = String(item.tanggal).split("-")
+      const year = Number.parseInt(yearStr, 10)
+      const month = Number.parseInt(monthStr, 10)
+      const pembukuan = (item.pembukuan || "").trim().toUpperCase()
+
+      if (pembukuan !== selectedPembukuan) return false
+      if (year < lastMonthYear) return true
+      if (year === lastMonthYear && month <= lastMonth) return true
+      return false
+    })
+
+    const totalPenerimaanSebelumnya = transaksiBulanSebelumnya.reduce(
+      (sum, item) => sum + (Number(item.penerimaan) || 0),
+      0,
+    )
+    const totalPengeluaranSebelumnya = transaksiBulanSebelumnya.reduce(
+      (sum, item) => sum + (Number(item.pengeluaran) || 0),
+      0,
+    )
+
+    const saldoKasBulanLalu =
+      totalPenerimaanSebelumnya - totalPengeluaranSebelumnya
+
+    const saldoKeuangan =
+      totalPenerimaan - totalPengeluaran + saldoKasBulanLalu
+
+    return {
+      jumlahKKTerdata,
+      jmlKKTetap,
+      jmlKKTidakTetap,
+      jmlhDataWarga,
+      jmlWargaL,
+      jmlWargaP,
+      jml_hunian,
+      peruntuk_tempat_tinggal,
+      peruntuk_kost,
+      peruntuk_kantor,
+      saldoKeuangan,
+    }
+  }, [kkData, wargaData, hunianData, laporanKeuanganData])
 
   return (
     <div className="space-y-6">
-      {/* Header */}
+      {/* Header Sambutan */}
       <div className="bg-white rounded-lg shadow-sm p-6">
-        <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between">
-            <div>
-              <h1 className="text-2xl font-bold text-gray-800 mb-2">Selamat Datang, {user?.nama}!</h1>
-              <p className="text-gray-600 capitalize">Dashboard {userLevel} - Sistem Informasi RT Terpadu</p>
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.5 }}
+        >
+          <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
+            <div className="space-y-1">
+              <h1 className="text-xl md:text-2xl font-bold text-gray-800">
+                Selamat Datang, {namaKkLogin} di Sistem Informasi Layanan RT-KU
+              </h1>
+              <p className="text-gray-700">
+                Warga RT {rt} RW {rw} Kelurahan {kelurahan} Kab./Kota {kabKota}
+              </p>
+              <p className="text-sm font-medium text-blue-700 pt-1">
+                Anda login sebagai :{" "}
+                <span className="uppercase font-bold">{levelAkses}</span>
+              </p>
             </div>
-            {userLevel === "superadmin" && (
+
+            {/* {String(levelAkses).toLowerCase() === "superadmin" && (
               <motion.button
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
                 onClick={handleSyncToFirebase}
                 disabled={syncing}
-                className="mt-4 md:mt-0 bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-lg flex items-center space-x-2 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-lg flex items-center space-x-2 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
               >
                 {syncing ? (
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white"></div>
+                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white" />
                 ) : (
                   <Database className="w-4 h-4" />
                 )}
                 <span>{syncing ? "Syncing..." : "Sync ke Firebase"}</span>
               </motion.button>
-            )}
+            )} */}
           </div>
         </motion.div>
       </div>
 
-      {/* Stats Cards */}
+      {/* Ringkasan Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        {stats.map((stat, index) => (
-          <motion.div
-            key={stat.title}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5, delay: index * 0.1 }}
-            className="bg-white rounded-lg shadow-sm p-6"
-          >
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600">{stat.title}</p>
-                <p className="text-2xl font-bold text-gray-900 mt-2">{stat.value}</p>
-                <div className="flex items-center mt-2">
-                  <TrendingUp className="w-4 h-4 text-green-500 mr-1" />
-                  <span className="text-sm text-green-500">{stat.change}</span>
-                </div>
-              </div>
-              <div className={`${stat.color} p-3 rounded-lg`}>
-                <stat.icon className="w-6 h-6 text-white" />
+        {/* Total Kepala Keluarga */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, delay: 0.05 }}
+          className="bg-white rounded-lg shadow-sm p-6 border border-gray-100"
+        >
+          <div className="flex items-start justify-between">
+            <div className="space-y-1.5">
+              <p className="text-sm font-semibold text-gray-600">
+                Total Kepala Keluarga :
+              </p>
+              <p className="text-2xl font-bold text-gray-900">
+                {loadingStats ? "..." : `${metrics.jumlahKKTerdata} KK`}
+              </p>
+              <div className="pt-2 space-y-1 text-sm text-gray-700">
+                <p>
+                  Penduduk Tetap :{" "}
+                  <span className="font-semibold">
+                    {loadingStats ? "..." : `${metrics.jmlKKTetap} KK`}
+                  </span>
+                </p>
+                <p>
+                  Penduduk Tidak Tetap :{" "}
+                  <span className="font-semibold">
+                    {loadingStats ? "..." : `${metrics.jmlKKTidakTetap} KK`}
+                  </span>
+                </p>
               </div>
             </div>
-          </motion.div>
-        ))}
+            <div className="bg-indigo-500 p-3 rounded-lg">
+              <Home className="w-6 h-6 text-white" />
+            </div>
+          </div>
+        </motion.div>
+
+        {/* Jumlah Warga Terdata */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, delay: 0.1 }}
+          className="bg-white rounded-lg shadow-sm p-6 border border-gray-100"
+        >
+          <div className="flex items-start justify-between">
+            <div className="space-y-1.5">
+              <p className="text-sm font-semibold text-gray-600">
+                Jumlah Warga Terdata :
+              </p>
+              <p className="text-2xl font-bold text-gray-900">
+                {loadingStats ? "..." : `${metrics.jmlhDataWarga} Jiwa`}
+              </p>
+              <div className="pt-2 space-y-1 text-sm text-gray-700">
+                <p>
+                  Laki-Laki :{" "}
+                  <span className="font-semibold">
+                    {loadingStats ? "..." : `${metrics.jmlWargaL} Jiwa`}
+                  </span>
+                </p>
+                <p>
+                  Perempuan :{" "}
+                  <span className="font-semibold">
+                    {loadingStats ? "..." : `${metrics.jmlWargaP} Jiwa`}
+                  </span>
+                </p>
+              </div>
+            </div>
+            <div className="bg-blue-500 p-3 rounded-lg">
+              <Users className="w-6 h-6 text-white" />
+            </div>
+          </div>
+        </motion.div>
+
+        {/* Hunian */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, delay: 0.12 }}
+          className="bg-white rounded-lg shadow-sm p-6 border border-gray-100"
+        >
+          <div className="flex items-start justify-between">
+            <div className="space-y-1.5 w-full">
+              <p className="text-sm font-semibold text-gray-600">Hunian :</p>
+              <p className="text-sm text-gray-700">
+                Jumlah rumah terdata :{" "}
+                <span className="text-lg font-bold text-gray-900">
+                  {loadingStats ? "..." : `${metrics.jml_hunian} rumah`}
+                </span>
+              </p>
+              <div className="pt-2 space-y-1 text-sm text-gray-700">
+                <p className="font-semibold text-gray-600">Peruntukan :</p>
+                <div className="flex justify-between pr-2">
+                  <span>Tempat Tinggal</span>
+                  <span className="font-semibold">
+                    {loadingStats
+                      ? "..."
+                      : `${metrics.peruntuk_tempat_tinggal} rumah`}
+                  </span>
+                </div>
+                <div className="flex justify-between pr-2">
+                  <span>Kos</span>
+                  <span className="font-semibold">
+                    {loadingStats ? "..." : `${metrics.peruntuk_kost} rumah`}
+                  </span>
+                </div>
+                <div className="flex justify-between pr-2">
+                  <span>Kantor</span>
+                  <span className="font-semibold">
+                    {loadingStats ? "..." : `${metrics.peruntuk_kantor} rumah`}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="bg-amber-500 p-3 rounded-lg shrink-0">
+              <Building2 className="w-6 h-6 text-white" />
+            </div>
+          </div>
+        </motion.div>
+
+        {/* Saldo Keuangan */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, delay: 0.15 }}
+          className="bg-white rounded-lg shadow-sm p-6 border border-gray-100"
+        >
+          <div className="flex items-start justify-between">
+            <div className="space-y-1.5">
+              <p className="text-sm font-semibold text-gray-600">
+                Saldo Keuangan :
+              </p>
+              <p className="text-2xl font-bold text-gray-900">
+                {loadingStats
+                  ? "..."
+                  : `Rp. ${formatRupiahNumber(metrics.saldoKeuangan)},-`}
+              </p>
+              {/* <p className="text-xs text-gray-500 pt-2">
+                IV. Saldo Kas (I - II) + III
+              </p> */}
+            </div>
+            <div className="bg-emerald-500 p-3 rounded-lg">
+              <Wallet className="w-6 h-6 text-white" />
+            </div>
+          </div>
+        </motion.div>
       </div>
     </div>
   )

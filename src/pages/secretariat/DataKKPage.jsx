@@ -7,6 +7,7 @@ import {
   Plus,
   Edit,
   Eye,
+  EyeOff,
   ChevronUp,
   ChevronDown,
   ChevronLeft,
@@ -16,7 +17,6 @@ import {
   FileSpreadsheet,
   FileText,
   CaseUpper,
-  Upload,
 } from "lucide-react";
 import Swal from "sweetalert2";
 import * as XLSX from "xlsx";
@@ -25,643 +25,79 @@ import autoTable from "jspdf-autotable";
 import { firestoreService } from "../../services/firebase";
 import { useAppState } from "../../contexts/AppContext";
 
+const LEVEL_AKSES_OPTIONS = [
+  "Ketua RT",
+  "Ketua PKK",
+  "Sekretaris RT",
+  "Sekretaris PKK",
+  "Bendahara RT",
+  "Bendahara PKK",
+  "Warga",
+];
+
+const AGAMA_OPTIONS = [
+  "Islam",
+  "Kristen",
+  "Katholik",
+  "Hindu",
+  "Budha",
+  "Kepercayaan",
+  "Lain-Lain",
+];
+
 const toUpperNama = (val) => String(val || "").toUpperCase();
 
-const kkDataToImport = [
-  {
-    id_kk: "KK_RT005_RW008_001",
-    alamat: "Merbau Raya",
-    blok_hunian: "A",
-    no_rumah: "316",
-    nama_kepala_keluarga: "SLAMET RUDIANSAH",
-    nomor_kk: "3374111507200004",
-    no_hp: "",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_002",
-    alamat: "Merbau Raya",
-    blok_hunian: "A",
-    no_rumah: "316",
-    nama_kepala_keluarga: "YURIADI",
-    nomor_kk: "3374011212055286",
-    no_hp: "+6281326782683",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_003",
-    alamat: "Merbau Raya",
-    blok_hunian: "A",
-    no_rumah: "317",
-    nama_kepala_keluarga: "EDY SARDJONO",
-    nomor_kk: "3374111312052646",
-    no_hp: "+6285641137607",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_004",
-    alamat: "Merbau Raya",
-    blok_hunian: "A",
-    no_rumah: "317",
-    nama_kepala_keluarga: "HARDANTI WIDIHASTUTI",
-    nomor_kk: "6472050711230012",
-    no_hp: "",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_005",
-    alamat: "Merbau Raya",
-    blok_hunian: "A",
-    no_rumah: "318",
-    nama_kepala_keluarga: "MUHAMMAD HAFID",
-    nomor_kk: "3374111412058249",
-    no_hp: "+6282137508805",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_006",
-    alamat: "Merbau Raya",
-    blok_hunian: "A",
-    no_rumah: "320",
-    nama_kepala_keluarga: "UMAMAH",
-    nomor_kk: "3374111412053759",
-    no_hp: "+6283878385353",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_007",
-    alamat: "Merbau Raya",
-    blok_hunian: "B",
-    no_rumah: "149",
-    nama_kepala_keluarga: "KASIMIN",
-    nomor_kk: "3374111412055564",
-    no_hp: "+6281577770779",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_008",
-    alamat: "Merbau Raya",
-    blok_hunian: "B",
-    no_rumah: "150",
-    nama_kepala_keluarga: "WAWAN GUNAWAN UTAMA",
-    nomor_kk: "3374111212054511",
-    no_hp: "+6281514141456",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_009",
-    alamat: "Merbau Raya",
-    blok_hunian: "B",
-    no_rumah: "151",
-    nama_kepala_keluarga: "RUKMINI",
-    nomor_kk: "3374110602130011",
-    no_hp: "+6282329656150",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_010",
-    alamat: "Merbau Raya",
-    blok_hunian: "B",
-    no_rumah: "153",
-    nama_kepala_keluarga: "ESTIONO KUSBEKTI PUTRO",
-    nomor_kk: "3374112311060007",
-    no_hp: "+6281325575735",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_011",
-    alamat: "Merbau Raya",
-    blok_hunian: "B",
-    no_rumah: "157",
-    nama_kepala_keluarga: "SLAMET",
-    nomor_kk: "3374111412051560",
-    no_hp: "+6285225935582",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_012",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "C",
-    no_rumah: "321",
-    nama_kepala_keluarga: "KOESHARYANTO",
-    nomor_kk: "3374111512055485",
-    no_hp: "089614195189",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_013",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "C",
-    no_rumah: "322",
-    nama_kepala_keluarga: "GRESSA GEMILANG",
-    nomor_kk: "337403290311006",
-    no_hp: "+628121558805",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_014",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "C",
-    no_rumah: "323",
-    nama_kepala_keluarga: "RISKA ARDIARTA",
-    nomor_kk: "3374111301230005",
-    no_hp: "",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_015",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "C",
-    no_rumah: "323",
-    nama_kepala_keluarga: "YUSTINUS ARIOTO UTOMO",
-    nomor_kk: "3374111412058630",
-    no_hp: "+6285865952103",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_016",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "C",
-    no_rumah: "325",
-    nama_kepala_keluarga: "SATRIO PINADITO",
-    nomor_kk: "3374113107130001",
-    no_hp: "+6281310967773",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_017",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "D",
-    no_rumah: "171",
-    nama_kepala_keluarga: "RUSTIYAMTA",
-    nomor_kk: "3374111212059621",
-    no_hp: "081284582628",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_018",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "D",
-    no_rumah: "172",
-    nama_kepala_keluarga: "NETTY APRILIASTUTI",
-    nomor_kk: "3374110307190003",
-    no_hp: "+628112701012",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_019",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "D",
-    no_rumah: "172",
-    nama_kepala_keluarga: "WAHYU SRI INDIYAH",
-    nomor_kk: "337411512050106",
-    no_hp: "",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_020",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "D",
-    no_rumah: "174",
-    nama_kepala_keluarga: "ANUGERAH BAGUS ANANDIKA",
-    nomor_kk: "3374110607200005",
-    no_hp: "082111127274",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_021",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "D",
-    no_rumah: "175",
-    nama_kepala_keluarga: "TRIBIYATI",
-    nomor_kk: "33741115120522506",
-    no_hp: "+6285713507110",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_022",
-    alamat: "Merbau Selatan Dalam I",
-    blok_hunian: "D",
-    no_rumah: "176",
-    nama_kepala_keluarga: "SRI HANDAYANI",
-    nomor_kk: "3374111403180007",
-    no_hp: "",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_023",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "D",
-    no_rumah: "177",
-    nama_kepala_keluarga: "DIDID PRAWIRADIKARTA",
-    nomor_kk: "3373042608130005",
-    no_hp: "081234934556",
-    status_kk: "Kontrak",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_024",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "D",
-    no_rumah: "178",
-    nama_kepala_keluarga: "DJUHADI S",
-    nomor_kk: "3374111412057624",
-    no_hp: "085640220054",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_025",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "D",
-    no_rumah: "178",
-    nama_kepala_keluarga: "SANDRA SUKMANAHADI",
-    nomor_kk: "33741111005170006",
-    no_hp: "",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_026",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "D",
-    no_rumah: "180",
-    nama_kepala_keluarga: "DICKY",
-    nomor_kk: "3374111412055160",
-    no_hp: "08156586622",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_027",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "D",
-    no_rumah: "180",
-    nama_kepala_keluarga: "RAGABI REZA NEKTARA",
-    nomor_kk: "3374110309200005",
-    no_hp: "",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_028",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "E",
-    no_rumah: "193",
-    nama_kepala_keluarga: "IRWAN",
-    nomor_kk: "3374111207070009",
-    no_hp: "081326799288",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_029",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "E",
-    no_rumah: "194",
-    nama_kepala_keluarga: "ARIS WARSITO",
-    nomor_kk: "3374111212053719",
-    no_hp: "+6282224485424",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_030",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "E",
-    no_rumah: "194",
-    nama_kepala_keluarga: "DIAN YUNITA SARI",
-    nomor_kk: "3374110301120019",
-    no_hp: "+6282136640216",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_031",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "E",
-    no_rumah: "195",
-    nama_kepala_keluarga: "WAHYU CANDRA TAMA",
-    nomor_kk: "33741130906230005",
-    no_hp: "",
-    status_kk: "Kontrak",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_032",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "E",
-    no_rumah: "197",
-    nama_kepala_keluarga: "TITIK ULFAH",
-    nomor_kk: "3374112310190001",
-    no_hp: "+6282133309344",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-  {
-    id_kk: "KK_RT005_RW008_033",
-    alamat: "Merbau Selatan Dalam",
-    blok_hunian: "E",
-    no_rumah: "199",
-    nama_kepala_keluarga: "DJUNAEDI",
-    nomor_kk: "3374111412051511",
-    no_hp: "+628156639553",
-    status_kk: "Tetap",
-    keterangan: "",
-    rt: "005",
-    rw: "008",
-    kelurahan: "PADANGSARI",
-    kecamatan: "",
-    kabupaten_kota: "SEMARANG",
-    provinsi: "",
-    negara: "",
-    jumlah_warga: 0,
-  },
-]; //[cite: 10, 11]
+const generateRandom8Chars = () => {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+  let result = "";
+  for (let i = 0; i < 8; i++) {
+    result += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return result;
+};
+
+const resolveUsernameFromPhoneOrRandom = (phone) => {
+  const cleanedPhone = String(phone || "").trim();
+  const digitsOnly = cleanedPhone.replace(/\D/g, "");
+  if (digitsOnly.length >= 6) {
+    return cleanedPhone;
+  }
+  return generateRandom8Chars();
+};
+
+const validatePasswordRules = (pwd) => {
+  const value = String(pwd || "");
+  if (!value) {
+    return "Password wajib diisi.";
+  }
+  if (value.length > 15) {
+    return "Password maksimal 15 karakter.";
+  }
+  if (!/[A-Z]/.test(value)) {
+    return "Password harus mengandung minimal 1 huruf besar.";
+  }
+  if (!/[a-z]/.test(value)) {
+    return "Password harus mengandung minimal 1 huruf kecil.";
+  }
+  if (!/[0-9]/.test(value)) {
+    return "Password harus mengandung minimal 1 angka.";
+  }
+  if (!/[^A-Za-z0-9\s]/.test(value)) {
+    return "Password harus mengandung minimal 1 tanda baca.";
+  }
+  return "";
+};
+
+const formatDateISO = (dateObj) => dateObj.toISOString().split("T")[0];
 
 const DataKKPage = () => {
   const { state } = useAppState();
 
   const [kkData, setKkData] = useState([]);
+  const [usersList, setUsersList] = useState([]);
+  const [wargaList, setWargaList] = useState([]);
   const [housingData, setHousingData] = useState([]);
+  const [pekerjaanData, setPekerjaanData] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState("Keseluruhan");
@@ -671,6 +107,7 @@ const DataKKPage = () => {
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [editingKK, setEditingKK] = useState(null);
+  const [editingWarga, setEditingWarga] = useState(null);
   const [selectedKK, setSelectedKK] = useState(null);
   const [sortConfig, setSortConfig] = useState({ key: null, direction: "asc" });
   const [selectedBlock, setSelectedBlock] = useState("");
@@ -684,6 +121,8 @@ const DataKKPage = () => {
   const [kkError, setKkError] = useState("");
   const [userData, setUserData] = useState(null);
   const [newContractImage, setNewContractImage] = useState(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showRepeatPassword, setShowRepeatPassword] = useState(false);
 
   const activeUser = (() => {
     if (state?.auth?.user) return state.auth.user;
@@ -698,50 +137,112 @@ const DataKKPage = () => {
     return null;
   })();
 
-  useEffect(() => {
-    const loadUserData = async () => {
-      try {
-        const data = await firestoreService.getAll("users");
-        const wilayahUser =
-          activeUser ||
-          data.find((u) => u.level === "superadmin") ||
-          data[0] ||
-          null;
+  const createInitialFormData = () => {
+    const today = new Date();
+    const tanggalDaftar = formatDateISO(today);
+    const tanggalPindah = formatDateISO(
+      new Date(new Date().setFullYear(today.getFullYear() + 1))
+    );
 
-        if (wilayahUser) {
-          setUserData(wilayahUser);
-        }
-      } catch (error) {
-        console.error("Error loading users:", error);
-      }
+    return {
+      lokasi_hunian: "",
+      alamat: "",
+      no_rumah: "",
+      status_kk: "",
+      nama_kepala_keluarga: "",
+      nomor_kk: "",
+      no_hp: "",
+      tanggal_terbit: tanggalDaftar,
+      tanggal_daftar: tanggalDaftar,
+      tanggal_pindah: tanggalPindah,
+      level_akses: "Warga",
+      password: "",
+      ulang_password: "",
+      keterangan: "",
+      file_gambar: null,
+      file_surat_kontrak: null,
+
+      // Field tambahan warga pada saat membuat/mengelola KK
+      nik: "",
+      jenis_kelamin: "Laki-laki",
+      tempat_lahir: "",
+      tanggal_lahir: "",
+      agama: "Islam",
+      pekerjaan: "",
+      kewarganegaraan: "WNI",
+      status_perkawinan: "Kawin",
+      status_hubungan_keluarga: "Kepala Keluarga",
+      hubungan_lainnya: "",
+      status_domisili: "Tinggal",
+      alamat_lain: "",
     };
+  };
 
-    loadUserData();
+  const [formData, setFormData] = useState(createInitialFormData);
+
+  const formatAlamatLengkap = (kk) => {
+    const alamat = String(kk?.alamat || "").trim();
+    const blok = String(kk?.blok_hunian || "").trim();
+    const noRumah = String(kk?.no_rumah || "").trim();
+
+    const parts = [];
+    if (alamat) parts.push(alamat);
+    if (blok) parts.push(`Blok ${blok}`);
+    if (noRumah) parts.push(`No. ${noRumah}`);
+    return parts.join(" ") || "-";
+  };
+
+  const loadAllUsers = async () => {
+    try {
+      const data = await firestoreService.getAll("users");
+      const list = Array.isArray(data) ? data : [];
+      setUsersList(list);
+
+      const wilayahUser =
+        activeUser ||
+        list.find((u) => u.level === "superadmin") ||
+        list[0] ||
+        null;
+
+      if (wilayahUser) {
+        setUserData(wilayahUser);
+      }
+    } catch (error) {
+      console.error("Error loading users:", error);
+    }
+  };
+
+  const loadWargaData = async () => {
+    try {
+      const data = await firestoreService.getAll("wargaData");
+      setWargaList(Array.isArray(data) ? data : []);
+    } catch (error) {
+      console.error("Error loading wargaData:", error);
+    }
+  };
+
+  const loadPekerjaanData = async () => {
+    try {
+      const data = await firestoreService.getAll("pekerjaan");
+      const aktif = Array.isArray(data)
+        ? data.filter((p) => p.status === "Aktif")
+        : [];
+      setPekerjaanData(aktif);
+    } catch (error) {
+      console.error("Error loading pekerjaan data:", error);
+      setPekerjaanData([]);
+    }
+  };
+
+  useEffect(() => {
+    loadAllUsers();
   }, [activeUser]);
-
-  const [formData, setFormData] = useState({
-    lokasi_hunian: "",
-    alamat: "",
-    no_rumah: "",
-    status_kk: "",
-    nama_kepala_keluarga: "",
-    nomor_kk: "",
-    no_hp: "",
-    tanggal_terbit: "",
-    tanggal_daftar: new Date().toISOString().split("T")[0],
-    tanggal_pindah: new Date(
-      new Date().setFullYear(new Date().getFullYear() + 1)
-    )
-      .toISOString()
-      .split("T")[0],
-    keterangan: "",
-    file_gambar: null,
-    file_surat_kontrak: null,
-  });
 
   useEffect(() => {
     loadKKData();
+    loadWargaData();
     loadHousingData();
+    loadPekerjaanData();
   }, []);
 
   const loadHousingData = async () => {
@@ -799,68 +300,272 @@ const DataKKPage = () => {
     }
   };
 
-  const handleImportPdfKK = async () => {
-    const existingKKSet = new Set(
-      kkData.map((item) => String(item.nomor_kk || "").trim()).filter(Boolean)
-    );
+  const validateLevelAksesLimit = (selectedLevel) => {
+    const level = String(selectedLevel || "Warga").trim();
+    if (level === "Warga") return "";
 
-    const newItems = kkDataToImport.filter(
-      (item) => !existingKKSet.has(String(item.nomor_kk).trim())
-    );
+    const activeClientId = String(
+      state?.auth?.idClient ||
+        userData?.id_client ||
+        activeUser?.id_client ||
+        ""
+    ).trim();
 
-    if (newItems.length === 0) {
-      Swal.fire(
-        "Info",
-        "Semua 33 data KK dari PDF sudah ada di Firebase.",
-        "info"
-      );
-      return;
+    const matchesClient = (recordClientId) => {
+      if (!activeClientId) return true;
+      return String(recordClientId || "").trim() === activeClientId;
+    };
+
+    const editingId = editingKK?.id;
+    const editingLinkedUserId = editingKK?.user_doc_id || editingKK?.id_user;
+
+    const kkCountByLevel = (lvl) =>
+      kkData.filter(
+        (item) =>
+          item.id !== editingId &&
+          matchesClient(item.id_client) &&
+          String(item.level_akses || "").trim() === lvl
+      ).length;
+
+    const userCountByLevel = (lvl) =>
+      usersList.filter((u) => {
+        if (!matchesClient(u.id_client)) return false;
+        if (editingLinkedUserId && u.id === editingLinkedUserId) return false;
+        const uLvl = String(u.level_akun || u.level || "")
+          .trim()
+          .toLowerCase();
+        return uLvl === lvl.toLowerCase();
+      }).length;
+
+    if (level === "Ketua RT" || level === "Ketua PKK") {
+      const total = kkCountByLevel(level) + userCountByLevel(level);
+      if (total >= 1) {
+        return `Level ${level} dalam 1 klient tidak boleh lebih dari 1.`;
+      }
     }
 
-    const confirm = await Swal.fire({
-      title: "Import Data KK dari PDF?",
-      text: `${newItems.length} data KK baru akan ditambahkan ke koleksi kkData di Firebase.`,
-      icon: "question",
-      showCancelButton: true,
-      confirmButtonText: "Ya, Import",
-      cancelButtonText: "Batal",
-      confirmButtonColor: "#2563eb",
-      cancelButtonColor: "#6b7280",
+    if (
+      level === "Sekretaris RT" ||
+      level === "Sekretaris PKK" ||
+      level === "Bendahara RT" ||
+      level === "Bendahara PKK"
+    ) {
+      const total = kkCountByLevel(level) + userCountByLevel(level);
+      if (total >= 2) {
+        return `Level ${level} (Sekretaris & Bendahara) dalam klient tidak boleh lebih dari 2.`;
+      }
+    }
+
+    return "";
+  };
+
+  const createUserFromKK = async ({
+    namaKepalaKeluarga,
+    levelAkses,
+    password,
+    noHp,
+    kkRecord,
+    now,
+  }) => {
+    const namaClean = String(namaKepalaKeluarga || "").trim();
+    const hpClean = String(noHp || "").trim();
+    const username = resolveUsernameFromPhoneOrRandom(hpClean);
+    const levelLabel = String(levelAkses || "Warga").trim();
+    const levelLower = levelLabel.toLowerCase();
+    const alamatLengkap = formatAlamatLengkap(kkRecord);
+
+    const nowDate = now instanceof Date ? now : new Date();
+    const awalPakaiTemplate = formatDateISO(nowDate);
+    const akhirPakaiTemplate = formatDateISO(
+      new Date(
+        nowDate.getFullYear() + 1,
+        nowDate.getMonth(),
+        nowDate.getDate()
+      )
+    );
+
+    const numericIds = usersList
+      .map((u) => Number(u.id))
+      .filter((n) => Number.isFinite(n));
+    const nextIntId =
+      numericIds.length > 0 ? Math.max(...numericIds) + 1 : Date.now();
+
+    const kelurahanVal =
+      kkRecord?.kelurahan || userData?.Kelurahan || userData?.kelurahan || "";
+    const negaraVal =
+      kkRecord?.negara || userData?.Negara || userData?.negara || "";
+    const provinsiVal =
+      kkRecord?.provinsi || userData?.Provinsi || userData?.provinsi || "";
+    const rtVal = kkRecord?.rt || userData?.RT || userData?.rt || "";
+    const rwVal = kkRecord?.rw || userData?.RW || userData?.rw || "";
+    const kabKotaVal =
+      kkRecord?.kabupaten_kota || userData?.kabupaten_kota || "";
+    const kecamatanVal = kkRecord?.kecamatan || userData?.kecamatan || "";
+    const wilayahAdmVal =
+      kkRecord?.wilayah_administratif ||
+      userData?.wilayah_administratif ||
+      activeUser?.wilayah_administratif ||
+      "";
+    const idClientVal =
+      kkRecord?.id_client ||
+      state?.auth?.idClient ||
+      userData?.id_client ||
+      activeUser?.id_client ||
+      "";
+    const websiteVal =
+      kkRecord?.website || userData?.website || activeUser?.website || "";
+    const logoUrlVal =
+      kkRecord?.logo_url || userData?.logo_url || activeUser?.logo_url || "";
+
+    const userPayload = {
+      Kelurahan: kelurahanVal,
+      Negara: negaraVal,
+      Provinsi: provinsiVal,
+      RT: rtVal,
+      RW: rwVal,
+      alamat: alamatLengkap,
+      kepala_keluarga: namaClean,
+      nama_pemilik_akun: namaClean,
+      level_akun: levelLabel,
+      level: levelLower,
+      createdAt: now,
+      date_akhirpakai: akhirPakaiTemplate,
+      date_awalpakai: awalPakaiTemplate,
+      date_bayar_terakhir: awalPakaiTemplate,
+      email: "",
+      hp: hpClean,
+      id: nextIntId,
+      id_client: idClientVal,
+      id_kk: kkRecord?.id_kk || "",
+      no_kk: kkRecord?.nomor_kk || "",
+      kabupaten_kota: kabKotaVal,
+      kecamatan: kecamatanVal,
+      logo_url: logoUrlVal,
+      nama: namaClean,
+      password: password,
+      status: "aktif",
+      updatedAt: now,
+      username: username,
+      website: websiteVal,
+      wilayah_administratif: wilayahAdmVal,
+    };
+
+    const createdDoc = await firestoreService.add("users", userPayload);
+    return createdDoc?.id || null;
+  };
+
+  const buildWargaPayloadFromKK = ({
+    kkRecord,
+    wargaFields,
+    now,
+    existingWarga,
+  }) => {
+    const alamatGabungan = [
+      String(kkRecord.alamat || "").trim(),
+      kkRecord.no_rumah ? `No ${String(kkRecord.no_rumah).trim()}` : "",
+    ]
+      .filter(Boolean)
+      .join(", ");
+
+    const teleponClean = String(kkRecord.no_hp || "").trim();
+    const usernameWarga =
+      existingWarga?.username || resolveUsernameFromPhoneOrRandom(teleponClean);
+
+    const statusKependudukanVal =
+      kkRecord.status_kk === "Tetap"
+        ? "Penduduk Tetap"
+        : "Penduduk Tidak Tetap";
+
+    const hubunganKeluargaVal =
+      statusKependudukanVal === "Penduduk Tetap"
+        ? wargaFields?.status_hubungan_keluarga || "Kepala Keluarga"
+        : "";
+
+    const hubunganLainnyaVal =
+      hubunganKeluargaVal === "Lainnya"
+        ? wargaFields?.hubungan_lainnya || ""
+        : "";
+
+    const statusDomisiliVal = wargaFields?.status_domisili || "Tinggal";
+    const alamatLainVal =
+      statusDomisiliVal !== "Tinggal" ? wargaFields?.alamat_lain || "" : "";
+
+    const targetIdKK = existingWarga?.id_kk || kkRecord.id_kk || `KK${Date.now()}`;
+
+    return {
+      agama: wargaFields?.agama || "Islam",
+      alamat_lain: alamatLainVal,
+      alamat_tinggal: alamatGabungan,
+      hubungan_kk: hubunganKeluargaVal,
+      hubungan_lainnya: hubunganLainnyaVal,
+      id_kk: targetIdKK,
+      id_warga: existingWarga?.id_warga || `${targetIdKK}.01`,
+      jenis_kelamin: wargaFields?.jenis_kelamin || "Laki-laki",
+      kabupaten_kota: kkRecord.kabupaten_kota || "",
+      kecamatan: kkRecord.kecamatan || "",
+      kelurahan: kkRecord.kelurahan || "",
+      kewarganegaraan: wargaFields?.kewarganegaraan || "WNI",
+      nama: kkRecord.nama_kepala_keluarga || "",
+      nama_kepala_keluarga: kkRecord.nama_kepala_keluarga || "",
+      negara: kkRecord.negara || "",
+      nik: String(wargaFields?.nik || "").trim(),
+      no_kk: kkRecord.nomor_kk || "",
+      no_telepon: teleponClean || "+62",
+      pekerjaan: wargaFields?.pekerjaan || "",
+      provinsi: kkRecord.provinsi || "",
+      rt: kkRecord.rt || "",
+      rw: kkRecord.rw || "",
+      status_domisili: statusDomisiliVal,
+      status_hubungan_keluarga: hubunganKeluargaVal,
+      status_kependudukan: statusKependudukanVal,
+      status_perkawinan: wargaFields?.status_perkawinan || "Kawin",
+      status_warga: existingWarga?.status_warga || "Aktif",
+      tanggal_lahir: wargaFields?.tanggal_lahir || "",
+      tanggal_register:
+        existingWarga?.tanggal_register ||
+        kkRecord.tanggal_daftar_kk ||
+        formatDateISO(new Date()),
+      tanggal_selesai_tinggal: existingWarga?.tanggal_selesai_tinggal ?? null,
+      tanggal_terbit_kk: kkRecord.tanggal_terbit || "",
+      tempat_lahir: String(wargaFields?.tempat_lahir || "").trim(),
+      username: usernameWarga,
+      updatedAt: now,
+    };
+  };
+
+  const createInitialWargaFromKK = async ({ kkRecord, wargaFields, now }) => {
+    const wargaPayload = {
+      ...buildWargaPayloadFromKK({ kkRecord, wargaFields, now }),
+      createdAt: now,
+    };
+    await firestoreService.add("wargaData", wargaPayload);
+  };
+
+  const syncWargaOnEditKK = async ({ kkRecord, wargaFields, now }) => {
+    const targetWarga =
+      editingWarga ||
+      wargaList.find(
+        (w) =>
+          (kkRecord.id_kk && w.id_kk === kkRecord.id_kk) ||
+          (kkRecord.id_kk && w.id_warga === `${kkRecord.id_kk}.01`) ||
+          (kkRecord.nomor_kk && w.no_kk === kkRecord.nomor_kk)
+      ) ||
+      null;
+
+    const wargaPayload = buildWargaPayloadFromKK({
+      kkRecord,
+      wargaFields,
+      now,
+      existingWarga: targetWarga,
     });
 
-    if (!confirm.isConfirmed) return;
-
-    try {
-      setLoading(true);
-      const now = new Date();
-      const todayStr = now.toISOString().split("T")[0];
-
-      await Promise.all(
-        newItems.map((item) =>
-          firestoreService.add("kkData", {
-            ...item,
-            tanggal_terbit: "",
-            tanggal_daftar_kk: todayStr,
-            tanggal_pindah: null,
-            file_gambar: null,
-            file_surat_kontrak: null,
-            createdAt: now,
-            updatedAt: now,
-          })
-        )
-      );
-
-      await loadKKData();
-      Swal.fire(
-        "Berhasil!",
-        `${newItems.length} data KK berhasil diimport ke Firebase.`,
-        "success"
-      );
-    } catch (error) {
-      console.error("Error importing KK data:", error);
-      Swal.fire("Error!", "Gagal mengimport data KK ke Firebase.", "error");
-    } finally {
-      setLoading(false);
+    if (targetWarga?.id) {
+      await firestoreService.update("wargaData", targetWarga.id, wargaPayload);
+    } else {
+      await firestoreService.add("wargaData", {
+        ...wargaPayload,
+        createdAt: now,
+      });
     }
   };
 
@@ -952,6 +657,46 @@ const DataKKPage = () => {
 
   const handleSave = async () => {
     try {
+      if (kkError) {
+        Swal.fire(
+          "Error!",
+          "Nomor KK sudah terpakai. Gunakan nomor lain.",
+          "error"
+        );
+        return;
+      }
+
+      const isCreating = !editingKK;
+
+      if (isCreating) {
+        const levelLimitError = validateLevelAksesLimit(formData.level_akses);
+        if (levelLimitError) {
+          Swal.fire("Peringatan!", levelLimitError, "warning");
+          return;
+        }
+
+        const passwordError = validatePasswordRules(formData.password);
+        if (passwordError) {
+          Swal.fire("Password Tidak Valid!", passwordError, "warning");
+          return;
+        }
+
+        if (formData.password !== formData.ulang_password) {
+          Swal.fire(
+            "Password Tidak Sama!",
+            "Password dan Ulang Password harus sama.",
+            "warning"
+          );
+          return;
+        }
+      }
+
+      const nikDigits = String(formData.nik || "").trim();
+      if (nikDigits && nikDigits.length !== 16) {
+        Swal.fire("Error!", "NIK harus 16 digit.", "warning");
+        return;
+      }
+
       setLoading(true);
 
       let imageData = formData.file_gambar;
@@ -973,65 +718,127 @@ const DataKKPage = () => {
         );
       }
 
-      if (kkError) {
-        Swal.fire(
-          "Error!",
-          "Nomor KK sudah terpakai. Gunakan nomor lain.",
-          "error"
-        );
-        setLoading(false);
-        return;
-      }
-
       const finalNamaKepala = toUpperNama(
         namaKepala || formData.nama_kepala_keluarga
       );
 
       const now = new Date();
-      const basePayload = {
-        nomor_kk: formData.nomor_kk,
-        no_hp: formData.no_hp || "",
-        nama_kepala_keluarga: finalNamaKepala,
-        alamat: formData.alamat,
-        blok_hunian: formData.lokasi_hunian,
-        no_rumah: formData.no_rumah,
-        status_kk: formData.status_kk,
-        tanggal_terbit: formData.tanggal_terbit,
-        tanggal_daftar_kk: formData.tanggal_daftar,
-        tanggal_pindah: formData.tanggal_pindah || null,
-        keterangan: formData.keterangan || "",
-        file_gambar: imageData || null,
-        file_surat_kontrak: kontrakImageData || null,
-        rt: userData?.RT || userData?.rt || "",
-        rw: userData?.RW || userData?.rw || "",
-        kelurahan: userData?.Kelurahan || userData?.kelurahan || "",
-        kecamatan: userData?.kecamatan || "",
-        kabupaten_kota: userData?.kabupaten_kota || "",
-        provinsi: userData?.Provinsi || userData?.provinsi || "",
-        negara: userData?.Negara || userData?.negara || "",
-        updatedAt: now,
-      };
 
-      if (!editingKK) {
-        await firestoreService.add("kkData", {
-          ...basePayload,
-          id_kk: `KK${Date.now()}`,
-          jumlah_warga: 0,
+      const rtVal = userData?.RT || userData?.rt || "";
+      const rwVal = userData?.RW || userData?.rw || "";
+      const kelurahanVal = userData?.Kelurahan || userData?.kelurahan || "";
+      const kecamatanVal = userData?.kecamatan || "";
+      const kabKotaVal = userData?.kabupaten_kota || "";
+      const provinsiVal = userData?.Provinsi || userData?.provinsi || "";
+      const negaraVal = userData?.Negara || userData?.negara || "";
+
+      if (isCreating) {
+        const newIdKK = `KK${Date.now()}`;
+        const newKKPayload = {
+          nomor_kk: formData.nomor_kk,
+          no_hp: formData.no_hp || "",
+          nama_kepala_keluarga: finalNamaKepala,
+          alamat: formData.alamat,
+          blok_hunian: formData.lokasi_hunian,
+          no_rumah: formData.no_rumah,
+          status_kk: formData.status_kk,
+          tanggal_terbit: formData.tanggal_terbit,
+          tanggal_daftar_kk: formData.tanggal_daftar,
+          tanggal_pindah: formData.tanggal_pindah || null,
+          level_akses: formData.level_akses || "Warga",
+          password: formData.password,
+          keterangan: formData.keterangan || "",
+          file_gambar: imageData || null,
+          file_surat_kontrak: kontrakImageData || null,
+          id_client:
+            state?.auth?.idClient ||
+            userData?.id_client ||
+            activeUser?.id_client ||
+            "",
+          rt: rtVal,
+          rw: rwVal,
+          kelurahan: kelurahanVal,
+          kecamatan: kecamatanVal,
+          kabupaten_kota: kabKotaVal,
+          provinsi: provinsiVal,
+          negara: negaraVal,
+          id_kk: newIdKK,
+          jumlah_warga: 1,
           createdAt: now,
+          updatedAt: now,
+        };
+
+        const linkedUserDocId = await createUserFromKK({
+          namaKepalaKeluarga: finalNamaKepala,
+          levelAkses: formData.level_akses || "Warga",
+          password: formData.password,
+          noHp: formData.no_hp || "",
+          kkRecord: newKKPayload,
+          now,
+        });
+
+        await firestoreService.add("kkData", {
+          ...newKKPayload,
+          user_doc_id: linkedUserDocId || null,
+        });
+
+        await createInitialWargaFromKK({
+          kkRecord: newKKPayload,
+          wargaFields: formData,
+          now,
         });
       } else {
-        await firestoreService.update("kkData", editingKK.id, basePayload);
+        const editPayload = {
+          nomor_kk: formData.nomor_kk,
+          no_hp: formData.no_hp || "",
+          nama_kepala_keluarga: finalNamaKepala,
+          alamat: formData.alamat,
+          blok_hunian: formData.lokasi_hunian,
+          no_rumah: formData.no_rumah,
+          status_kk: formData.status_kk,
+          tanggal_terbit: formData.tanggal_terbit,
+          tanggal_daftar_kk: formData.tanggal_daftar,
+          tanggal_pindah: formData.tanggal_pindah || null,
+          keterangan: formData.keterangan || "",
+          file_gambar: imageData || null,
+          file_surat_kontrak: kontrakImageData || null,
+          id_client:
+            editingKK.id_client ||
+            state?.auth?.idClient ||
+            userData?.id_client ||
+            activeUser?.id_client ||
+            "",
+          rt: editingKK.rt ?? rtVal,
+          rw: editingKK.rw ?? rwVal,
+          kelurahan: editingKK.kelurahan ?? kelurahanVal,
+          kecamatan: editingKK.kecamatan ?? kecamatanVal,
+          kabupaten_kota: editingKK.kabupaten_kota ?? kabKotaVal,
+          provinsi: editingKK.provinsi ?? provinsiVal,
+          negara: editingKK.negara ?? negaraVal,
+          updatedAt: now,
+        };
+
+        await firestoreService.update("kkData", editingKK.id, editPayload);
+
+        await syncWargaOnEditKK({
+          kkRecord: { ...editingKK, ...editPayload },
+          wargaFields: formData,
+          now,
+        });
       }
 
-      await loadKKData();
+      await Promise.all([loadKKData(), loadAllUsers(), loadWargaData()]);
       setShowAddModal(false);
       setShowEditModal(false);
       setEditingKK(null);
+      setEditingWarga(null);
       resetForm();
 
       Swal.fire({
         title: "Berhasil!",
-        text: `Data KK berhasil ${editingKK ? "diubah" : "ditambahkan"}.`,
+        text: isCreating
+          ? "Data KK, data users, dan data warga berhasil ditambahkan."
+          : "Data KK dan data warga berhasil diubah.",
         icon: "success",
       });
     } catch (error) {
@@ -1069,27 +876,78 @@ const DataKKPage = () => {
     }
   };
 
-  const handleEdit = (kk) => {
+  const handleEdit = async (kk) => {
     const upperNama = toUpperNama(kk.nama_kepala_keluarga);
     setEditingKK(kk);
     setNamaKepala(upperNama);
     setNewImage(null);
     setNewContractImage(null);
+    setShowPassword(false);
+    setShowRepeatPassword(false);
+
+    let latestWargaList = wargaList;
+    try {
+      const freshWarga = await firestoreService.getAll("wargaData");
+      if (Array.isArray(freshWarga)) {
+        latestWargaList = freshWarga;
+        setWargaList(freshWarga);
+      }
+    } catch (err) {
+      console.error("Gagal memuat ulang wargaData saat edit:", err);
+    }
+
+    const matchedWarga =
+      latestWargaList.find(
+        (w) =>
+          (kk.id_kk && w.id_kk === kk.id_kk) ||
+          (kk.id_kk && w.id_warga === `${kk.id_kk}.01`) ||
+          (kk.nomor_kk && w.no_kk === kk.nomor_kk)
+      ) || null;
+
+    setEditingWarga(matchedWarga);
+
+    const baseForm = createInitialFormData();
     setFormData({
+      ...baseForm,
       lokasi_hunian: kk.blok_hunian || "",
       alamat: kk.alamat || "",
       no_rumah: kk.no_rumah || "",
       status_kk: kk.status_kk || "",
       nama_kepala_keluarga: upperNama,
       nomor_kk: kk.nomor_kk || "",
-      no_hp: kk.no_hp || "",
-      tanggal_terbit: kk.tanggal_terbit || new Date().toISOString().split("T")[0],
-      tanggal_daftar: kk.tanggal_daftar_kk || "",
+      no_hp: kk.no_hp || matchedWarga?.no_telepon || "",
+      tanggal_terbit:
+        kk.tanggal_terbit ||
+        matchedWarga?.tanggal_terbit_kk ||
+        formatDateISO(new Date()),
+      tanggal_daftar:
+        kk.tanggal_daftar_kk || matchedWarga?.tanggal_register || "",
       tanggal_pindah: kk.tanggal_pindah || "",
+      level_akses: kk.level_akses || "Warga",
+      password: "",
+      ulang_password: "",
       keterangan: kk.keterangan || "",
       file_gambar: kk.file_gambar || "",
       file_surat_kontrak: kk.file_surat_kontrak || "",
+
+      // Isi data warga dari dokumen wargaData yang berelasi
+      nik: matchedWarga?.nik || "",
+      jenis_kelamin: matchedWarga?.jenis_kelamin || "Laki-laki",
+      tempat_lahir: matchedWarga?.tempat_lahir || "",
+      tanggal_lahir: matchedWarga?.tanggal_lahir || "",
+      agama: matchedWarga?.agama || "Islam",
+      pekerjaan: matchedWarga?.pekerjaan || "",
+      kewarganegaraan: matchedWarga?.kewarganegaraan || "WNI",
+      status_perkawinan: matchedWarga?.status_perkawinan || "Kawin",
+      status_hubungan_keluarga:
+        matchedWarga?.status_hubungan_keluarga ||
+        matchedWarga?.hubungan_kk ||
+        "Kepala Keluarga",
+      hubungan_lainnya: matchedWarga?.hubungan_lainnya || "",
+      status_domisili: matchedWarga?.status_domisili || "Tinggal",
+      alamat_lain: matchedWarga?.alamat_lain || "",
     });
+
     setSelectedBlock(kk.blok_hunian || "");
     const blockHousing = housingData.filter(
       (house) => house.blok === (kk.blok_hunian || "")
@@ -1104,30 +962,8 @@ const DataKKPage = () => {
   };
 
   const resetForm = () => {
-    const today = new Date();
-    const tanggalDaftar = today.toISOString().split("T")[0];
-    const tanggalPindah = new Date(
-      new Date().setFullYear(new Date().getFullYear() + 1)
-    )
-      .toISOString()
-      .split("T")[0];
-
-    setFormData({
-      lokasi_hunian: "",
-      alamat: "",
-      no_rumah: "",
-      status_kk: "",
-      nama_kepala_keluarga: "",
-      nomor_kk: "",
-      no_hp: "",
-      tanggal_terbit: tanggalDaftar,
-      tanggal_daftar: tanggalDaftar,
-      tanggal_pindah: tanggalPindah,
-      keterangan: "",
-      file_gambar: null,
-      file_surat_kontrak: null,
-    });
-
+    setFormData(createInitialFormData());
+    setEditingWarga(null);
     setNamaKepala("");
     setNewImage(null);
     setNewContractImage(null);
@@ -1136,6 +972,8 @@ const DataKKPage = () => {
     setAvailableAddresses([]);
     setBlockSearchTerm("");
     setAddressSearchTerm("");
+    setShowPassword(false);
+    setShowRepeatPassword(false);
   };
 
   const matchesStatusFilter = (kk) => {
@@ -1262,18 +1100,6 @@ const DataKKPage = () => {
     };
   };
 
-  const formatAlamatLengkap = (kk) => {
-    const alamat = String(kk.alamat || "").trim();
-    const blok = String(kk.blok_hunian || "").trim();
-    const noRumah = String(kk.no_rumah || "").trim();
-
-    const parts = [];
-    if (alamat) parts.push(alamat);
-    if (blok) parts.push(`Blok ${blok}`);
-    if (noRumah) parts.push(`No. ${noRumah}`);
-    return parts.join(" ") || "-";
-  };
-
   const handleDownloadExcel = () => {
     const meta = getReportMeta();
 
@@ -1289,6 +1115,7 @@ const DataKKPage = () => {
         "Nomor KK",
         "No HP/ WA KK",
         "Status",
+        "Level Akses",
         "Keterangan",
       ],
       ...sortedData.map((kk, idx) => [
@@ -1298,6 +1125,7 @@ const DataKKPage = () => {
         kk.nomor_kk || "-",
         kk.no_hp || "-",
         kk.status_kk || "-",
+        kk.level_akses || "Warga",
         kk.keterangan || "",
       ]),
       [],
@@ -1317,6 +1145,7 @@ const DataKKPage = () => {
       { wch: 24 },
       { wch: 22 },
       { wch: 18 },
+      { wch: 16 },
       { wch: 16 },
       { wch: 24 },
     ];
@@ -1367,6 +1196,7 @@ const DataKKPage = () => {
       kk.nomor_kk || "-",
       kk.no_hp || "-",
       kk.status_kk || "-",
+      kk.level_akses || "Warga",
       kk.keterangan || "-",
     ]);
 
@@ -1380,6 +1210,7 @@ const DataKKPage = () => {
           "Nomor KK",
           "No HP/ WA KK",
           "Status",
+          "Level Akses",
           "Keterangan",
         ],
       ],
@@ -1388,12 +1219,13 @@ const DataKKPage = () => {
       headStyles: { fillColor: [30, 64, 175], textColor: 255 },
       columnStyles: {
         0: { cellWidth: 12, halign: "center" },
-        1: { cellWidth: 75 },
-        2: { cellWidth: 48 },
-        3: { cellWidth: 42 },
-        4: { cellWidth: 34 },
-        5: { cellWidth: 28 },
-        6: { cellWidth: 32 },
+        1: { cellWidth: 65 },
+        2: { cellWidth: 44 },
+        3: { cellWidth: 38 },
+        4: { cellWidth: 30 },
+        5: { cellWidth: 24 },
+        6: { cellWidth: 26 },
+        7: { cellWidth: 30 },
       },
     });
 
@@ -1460,6 +1292,676 @@ const DataKKPage = () => {
     };
   }, []);
 
+  const renderWargaExtraFields = () => (
+    <>
+      <div className="md:col-span-2 pt-2 border-t border-gray-200">
+        <h3 className="text-sm font-bold text-gray-800 uppercase tracking-wide">
+          Data Warga (Kepala Keluarga)
+        </h3>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          NIK (16 digit)
+        </label>
+        <input
+          type="text"
+          maxLength={16}
+          value={formData.nik}
+          onChange={(e) =>
+            setFormData({
+              ...formData,
+              nik: e.target.value.replace(/\D/g, "").slice(0, 16),
+            })
+          }
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+          placeholder="16 digit NIK"
+        />
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Jenis Kelamin
+        </label>
+        <select
+          value={formData.jenis_kelamin}
+          onChange={(e) =>
+            setFormData({ ...formData, jenis_kelamin: e.target.value })
+          }
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
+        >
+          <option value="Laki-laki">Laki-laki</option>
+          <option value="Perempuan">Perempuan</option>
+        </select>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Tempat Lahir
+        </label>
+        <input
+          type="text"
+          value={formData.tempat_lahir}
+          onChange={(e) =>
+            setFormData({ ...formData, tempat_lahir: e.target.value })
+          }
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+          placeholder="Kota/Kabupaten lahir"
+        />
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Tanggal Lahir
+        </label>
+        <input
+          type="date"
+          value={formData.tanggal_lahir}
+          onChange={(e) =>
+            setFormData({ ...formData, tanggal_lahir: e.target.value })
+          }
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+        />
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Agama
+        </label>
+        <select
+          value={formData.agama}
+          onChange={(e) => setFormData({ ...formData, agama: e.target.value })}
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
+        >
+          {AGAMA_OPTIONS.map((ag) => (
+            <option key={ag} value={ag}>
+              {ag}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Pekerjaan
+        </label>
+        {pekerjaanData.length > 0 ? (
+          <select
+            value={formData.pekerjaan}
+            onChange={(e) =>
+              setFormData({ ...formData, pekerjaan: e.target.value })
+            }
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
+          >
+            <option value="">Pilih Pekerjaan</option>
+            {pekerjaanData.map((job) => (
+              <option key={job.id} value={job.nama_pekerjaan}>
+                {job.nama_pekerjaan}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            type="text"
+            value={formData.pekerjaan}
+            onChange={(e) =>
+              setFormData({ ...formData, pekerjaan: e.target.value })
+            }
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+            placeholder="Masukkan pekerjaan"
+          />
+        )}
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Kewarganegaraan
+        </label>
+        <select
+          value={formData.kewarganegaraan}
+          onChange={(e) =>
+            setFormData({ ...formData, kewarganegaraan: e.target.value })
+          }
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
+        >
+          <option value="WNI">WNI</option>
+          <option value="WNA">WNA</option>
+        </select>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Status Perkawinan
+        </label>
+        <select
+          value={formData.status_perkawinan}
+          onChange={(e) =>
+            setFormData({ ...formData, status_perkawinan: e.target.value })
+          }
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
+        >
+          <option value="Belum Kawin">Belum Kawin</option>
+          <option value="Kawin">Kawin</option>
+          <option value="Janda">Janda</option>
+          <option value="Duda">Duda</option>
+        </select>
+      </div>
+
+      {formData.status_kk === "Tetap" && (
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Status Hubungan dalam Keluarga
+          </label>
+          <select
+            value={formData.status_hubungan_keluarga}
+            onChange={(e) =>
+              setFormData({
+                ...formData,
+                status_hubungan_keluarga: e.target.value,
+                hubungan_lainnya:
+                  e.target.value !== "Lainnya" ? "" : formData.hubungan_lainnya,
+              })
+            }
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
+          >
+            <option value="Kepala Keluarga">Kepala Keluarga</option>
+            <option value="Suami">Suami</option>
+            <option value="Istri">Istri</option>
+            <option value="Anak">Anak</option>
+            <option value="Orang Tua">Orang Tua</option>
+            <option value="Lainnya">Lainnya</option>
+          </select>
+        </div>
+      )}
+
+      {formData.status_kk === "Tetap" &&
+        formData.status_hubungan_keluarga === "Lainnya" && (
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Hubungan dengan Kepala Keluarga
+            </label>
+            <select
+              value={formData.hubungan_lainnya}
+              onChange={(e) =>
+                setFormData({ ...formData, hubungan_lainnya: e.target.value })
+              }
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
+            >
+              <option value="">Pilih</option>
+              <option value="Saudara">Saudara</option>
+              <option value="Teman">Teman</option>
+              <option value="Pegawai ART">Pegawai ART</option>
+            </select>
+          </div>
+        )}
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Status Domisili
+        </label>
+        <select
+          value={formData.status_domisili}
+          onChange={(e) =>
+            setFormData({
+              ...formData,
+              status_domisili: e.target.value,
+              alamat_lain:
+                e.target.value === "Tinggal" ? "" : formData.alamat_lain,
+            })
+          }
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
+        >
+          <option value="Tinggal">Sesuai Alamat</option>
+          <option value="Meninggal">Meninggal</option>
+          <option value="Tinggal diluar kota/wilayah lain">
+            Tinggal di luar kota/wilayah lain
+          </option>
+          <option value="Tinggal diluar negeri">Tinggal di luar negeri</option>
+        </select>
+      </div>
+
+      {formData.status_domisili !== "Tinggal" && (
+        <div className="md:col-span-2">
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Alamat Selama Tinggal di Lokasi Lain / Keterangan Lain
+          </label>
+          <textarea
+            value={formData.alamat_lain}
+            onChange={(e) =>
+              setFormData({ ...formData, alamat_lain: e.target.value })
+            }
+            rows={2}
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+      )}
+    </>
+  );
+
+  const renderCreateUserFields = () => (
+    <>
+      <div className="md:col-span-2 pt-2 border-t border-gray-200">
+        <h3 className="text-sm font-bold text-gray-800 uppercase tracking-wide">
+          Akun User
+        </h3>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Level Akses
+        </label>
+        <select
+          value={formData.level_akses || "Warga"}
+          onChange={(e) =>
+            setFormData({ ...formData, level_akses: e.target.value })
+          }
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
+        >
+          {LEVEL_AKSES_OPTIONS.map((lvl) => (
+            <option key={lvl} value={lvl}>
+              {lvl}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Password
+        </label>
+        <div className="relative">
+          <input
+            required
+            type={showPassword ? "text" : "password"}
+            maxLength={15}
+            value={formData.password}
+            onChange={(e) =>
+              setFormData({ ...formData, password: e.target.value.slice(0, 15) })
+            }
+            className="w-full px-3 py-2 pr-10 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+            placeholder="Maks. 15 karakter (Aa1!)"
+          />
+          <button
+            type="button"
+            onClick={() => setShowPassword((prev) => !prev)}
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
+            title={showPassword ? "Sembunyikan password" : "Lihat password"}
+            aria-label={showPassword ? "Sembunyikan password" : "Lihat password"}
+          >
+            {showPassword ? (
+              <EyeOff className="w-4 h-4" />
+            ) : (
+              <Eye className="w-4 h-4" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      <div className="md:col-span-2">
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Ulang Password
+        </label>
+        <div className="relative">
+          <input
+            required
+            type={showRepeatPassword ? "text" : "password"}
+            maxLength={15}
+            value={formData.ulang_password}
+            onChange={(e) =>
+              setFormData({
+                ...formData,
+                ulang_password: e.target.value.slice(0, 15),
+              })
+            }
+            className="w-full px-3 py-2 pr-10 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+            placeholder="Ulangi password"
+          />
+          <button
+            type="button"
+            onClick={() => setShowRepeatPassword((prev) => !prev)}
+            className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
+            title={
+              showRepeatPassword ? "Sembunyikan password" : "Lihat password"
+            }
+            aria-label={
+              showRepeatPassword ? "Sembunyikan password" : "Lihat password"
+            }
+          >
+            {showRepeatPassword ? (
+              <EyeOff className="w-4 h-4" />
+            ) : (
+              <Eye className="w-4 h-4" />
+            )}
+          </button>
+        </div>
+        <p className="mt-1 text-xs text-gray-600">
+          (PASSWORD maksimal 15 karakter yang mengandung huruf besar, huruf kecil
+          angka dan tanda baca)
+        </p>
+      </div>
+
+      <div className="md:col-span-2 bg-amber-50 border border-amber-300 rounded-lg p-3 text-xs text-amber-900">
+        <p className="font-bold tracking-wider mb-1">W A R N I N G :</p>
+        <p>Level Ketua RT dan Ketua PKK dalam 1 klient tidak boleh lebih dari 1.</p>
+        <p>
+          Level Sekretaris dan Bendahara dalam klient tidak boleh lebih dari 2.
+        </p>
+        <p>Level Warga : unliminited</p>
+      </div>
+    </>
+  );
+
+  const renderCoreAndWargaFormFields = () => (
+    <>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Nomor KK
+        </label>
+        <input
+          required
+          type="text"
+          value={formData.nomor_kk}
+          onChange={(e) => {
+            const value = e.target.value;
+            setFormData({ ...formData, nomor_kk: value });
+
+            const isDuplicate = kkData.some(
+              (kk) =>
+                kk.nomor_kk === value &&
+                (!editingKK || kk.id !== editingKK.id)
+            );
+
+            setKkError(isDuplicate ? "Nomor KK sudah terpakai" : "");
+          }}
+          className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
+            kkError ? "border-red-500" : "border-gray-300"
+          }`}
+        />
+        {kkError && <p className="mt-1 text-sm text-red-600">{kkError}</p>}
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          No. WhatsApp / HP
+        </label>
+        <input
+          type="text"
+          placeholder="Contoh: 081234567890"
+          value={formData.no_hp}
+          onChange={(e) => setFormData({ ...formData, no_hp: e.target.value })}
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+        />
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Tanggal Terbit KK
+        </label>
+        <input
+          required
+          type="date"
+          value={formData.tanggal_terbit}
+          onChange={(e) =>
+            setFormData({
+              ...formData,
+              tanggal_terbit: e.target.value,
+            })
+          }
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+        />
+      </div>
+
+      <div className="relative block-dropdown-container">
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Blok Hunian
+        </label>
+        <div className="relative">
+          <input
+            required
+            type="text"
+            value={blockSearchTerm || selectedBlock}
+            onChange={(e) => {
+              setBlockSearchTerm(e.target.value);
+              setShowBlockDropdown(true);
+            }}
+            onFocus={() => setShowBlockDropdown(true)}
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+            placeholder="Pilih atau cari blok hunian..."
+          />
+          <ChevronDown className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
+
+          {showBlockDropdown && (
+            <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-y-auto">
+              {filteredBlocks.length > 0 ? (
+                filteredBlocks.map((block) => (
+                  <button
+                    key={block}
+                    type="button"
+                    onClick={() => handleBlockSelection(block)}
+                    className="w-full px-3 py-2 text-left hover:bg-gray-100 focus:bg-gray-100"
+                  >
+                    {block}
+                  </button>
+                ))
+              ) : (
+                <div className="px-3 py-2 text-gray-500">
+                  Tidak ada blok ditemukan
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="relative address-dropdown-container">
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Alamat & No Rumah
+        </label>
+        <div className="relative">
+          <input
+            required
+            type="text"
+            value={
+              addressSearchTerm ||
+              (formData.alamat ? `${formData.alamat} No. ${formData.no_rumah}` : "")
+            }
+            onChange={(e) => {
+              setAddressSearchTerm(e.target.value);
+              setShowAddressDropdown(true);
+            }}
+            onFocus={() => selectedBlock && setShowAddressDropdown(true)}
+            disabled={!selectedBlock}
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
+            placeholder={
+              selectedBlock
+                ? "Pilih alamat dan nomor rumah..."
+                : "Pilih blok terlebih dahulu"
+            }
+          />
+          <ChevronDown className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
+
+          {showAddressDropdown && selectedBlock && (
+            <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-y-auto">
+              {filteredAddresses.length > 0 ? (
+                filteredAddresses.map((housing) => (
+                  <button
+                    key={`${housing.blok}-${housing.nomor_rumah}`}
+                    type="button"
+                    onClick={() => handleAddressSelection(housing)}
+                    className="w-full px-3 py-2 text-left hover:bg-gray-100 focus:bg-gray-100"
+                  >
+                    <div className="font-medium">
+                      {housing.alamat} No. {housing.nomor_rumah}
+                    </div>
+                    <div className="text-sm text-gray-500">
+                      Status: {housing.status_hunian} | Pemilik:{" "}
+                      {housing.pemilik}
+                    </div>
+                  </button>
+                ))
+              ) : (
+                <div className="px-3 py-2 text-gray-500">
+                  Tidak ada alamat tersedia untuk blok ini
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          RT
+        </label>
+        <input
+          type="text"
+          value={userData?.RT || userData?.rt || ""}
+          readOnly
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
+        />
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          RW
+        </label>
+        <input
+          type="text"
+          value={userData?.RW || userData?.rw || ""}
+          readOnly
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
+        />
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Kelurahan
+        </label>
+        <input
+          type="text"
+          value={userData?.Kelurahan || userData?.kelurahan || ""}
+          readOnly
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
+        />
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Kecamatan
+        </label>
+        <input
+          type="text"
+          value={userData?.kecamatan || ""}
+          readOnly
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
+        />
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Kabupaten/Kota
+        </label>
+        <input
+          type="text"
+          value={userData?.kabupaten_kota || ""}
+          readOnly
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
+        />
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Provinsi
+        </label>
+        <input
+          type="text"
+          value={userData?.Provinsi || userData?.provinsi || ""}
+          readOnly
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
+        />
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Negara
+        </label>
+        <input
+          type="text"
+          value={userData?.Negara || userData?.negara || ""}
+          readOnly
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
+        />
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Nama Kepala Keluarga
+        </label>
+        <input
+          required
+          type="text"
+          value={namaKepala}
+          onChange={(e) => {
+            const upperVal = toUpperNama(e.target.value);
+            setNamaKepala(upperVal);
+            setFormData((prev) => ({
+              ...prev,
+              nama_kepala_keluarga: upperVal,
+            }));
+          }}
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 placeholder:normal-case"
+          placeholder="Masukkan nama kepala keluarga"
+        />
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Status KK
+        </label>
+        <select
+          value={formData.status_kk}
+          onChange={(e) => setFormData({ ...formData, status_kk: e.target.value })}
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+        >
+          <option value="">Pilih Status</option>
+          <option value="Tetap">Tetap</option>
+          <option value="Kontrak">Kontrak</option>
+        </select>
+      </div>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Tanggal Mulai Tinggal
+        </label>
+        <input
+          required
+          type="date"
+          value={formData.tanggal_daftar}
+          onChange={(e) =>
+            setFormData({
+              ...formData,
+              tanggal_daftar: e.target.value,
+            })
+          }
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+        />
+      </div>
+      {formData.status_kk === "Kontrak" && (
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Tanggal Akhir Tinggal
+          </label>
+          <input
+            type="date"
+            value={formData.tanggal_pindah}
+            onChange={(e) =>
+              setFormData({
+                ...formData,
+                tanggal_pindah: e.target.value,
+              })
+            }
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+          />
+        </div>
+      )}
+
+      {renderWargaExtraFields()}
+    </>
+  );
+
   return (
     <div className="p-6 bg-gray-50 min-h-screen">
       <div className="max-w-7xl mx-auto">
@@ -1476,15 +1978,6 @@ const DataKKPage = () => {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
-              {/* <button
-                type="button"
-                onClick={handleImportPdfKK}
-                disabled={loading}
-                className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
-              >
-                <Upload className="w-4 h-4" />
-                Import PDF KK
-              </button> */}
               <button
                 type="button"
                 onClick={handleUppercaseAllKK}
@@ -1900,320 +2393,8 @@ const DataKKPage = () => {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Nomor KK
-                  </label>
-                  <input
-                    required
-                    type="text"
-                    value={formData.nomor_kk}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      setFormData({ ...formData, nomor_kk: value });
-
-                      const isDuplicate = kkData.some(
-                        (kk) =>
-                          kk.nomor_kk === value &&
-                          (!editingKK || kk.id !== editingKK.id)
-                      );
-
-                      setKkError(isDuplicate ? "Nomor KK sudah terpakai" : "");
-                    }}
-                    className={`w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 ${
-                      kkError ? "border-red-500" : "border-gray-300"
-                    }`}
-                  />
-                  {kkError && (
-                    <p className="mt-1 text-sm text-red-600">{kkError}</p>
-                  )}
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    No. WhatsApp / HP
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: 081234567890"
-                    value={formData.no_hp}
-                    onChange={(e) =>
-                      setFormData({ ...formData, no_hp: e.target.value })
-                    }
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Tanggal Terbit KK
-                  </label>
-                  <input
-                    required
-                    type="date"
-                    value={formData.tanggal_terbit}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        tanggal_terbit: e.target.value,
-                      })
-                    }
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                <div className="relative block-dropdown-container">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Blok Hunian
-                  </label>
-                  <div className="relative">
-                    <input
-                      required
-                      type="text"
-                      value={blockSearchTerm || selectedBlock}
-                      onChange={(e) => {
-                        setBlockSearchTerm(e.target.value);
-                        setShowBlockDropdown(true);
-                      }}
-                      onFocus={() => setShowBlockDropdown(true)}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                      placeholder="Pilih atau cari blok hunian..."
-                    />
-                    <ChevronDown className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
-
-                    {showBlockDropdown && (
-                      <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-y-auto">
-                        {filteredBlocks.length > 0 ? (
-                          filteredBlocks.map((block) => (
-                            <button
-                              key={block}
-                              type="button"
-                              onClick={() => handleBlockSelection(block)}
-                              className="w-full px-3 py-2 text-left hover:bg-gray-100 focus:bg-gray-100"
-                            >
-                              {block}
-                            </button>
-                          ))
-                        ) : (
-                          <div className="px-3 py-2 text-gray-500">
-                            Tidak ada blok ditemukan
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="relative address-dropdown-container">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Alamat & No Rumah
-                  </label>
-                  <div className="relative">
-                    <input
-                      required
-                      type="text"
-                      value={
-                        addressSearchTerm ||
-                        (formData.alamat
-                          ? `${formData.alamat} No. ${formData.no_rumah}`
-                          : "")
-                      }
-                      onChange={(e) => {
-                        setAddressSearchTerm(e.target.value);
-                        setShowAddressDropdown(true);
-                      }}
-                      onFocus={() =>
-                        selectedBlock && setShowAddressDropdown(true)
-                      }
-                      disabled={!selectedBlock}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
-                      placeholder={
-                        selectedBlock
-                          ? "Pilih alamat dan nomor rumah..."
-                          : "Pilih blok terlebih dahulu"
-                      }
-                    />
-                    <ChevronDown className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
-
-                    {showAddressDropdown && selectedBlock && (
-                      <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-y-auto">
-                        {filteredAddresses.length > 0 ? (
-                          filteredAddresses.map((housing) => (
-                            <button
-                              key={`${housing.blok}-${housing.nomor_rumah}`}
-                              type="button"
-                              onClick={() => handleAddressSelection(housing)}
-                              className="w-full px-3 py-2 text-left hover:bg-gray-100 focus:bg-gray-100"
-                            >
-                              <div className="font-medium">
-                                {housing.alamat} No. {housing.nomor_rumah}
-                              </div>
-                              <div className="text-sm text-gray-500">
-                                Status: {housing.status_hunian} | Pemilik:{" "}
-                                {housing.pemilik}
-                              </div>
-                            </button>
-                          ))
-                        ) : (
-                          <div className="px-3 py-2 text-gray-500">
-                            Tidak ada alamat tersedia untuk blok ini
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    RT
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.RT || userData?.rt || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    RW
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.RW || userData?.rw || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Kelurahan
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.Kelurahan || userData?.kelurahan || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Kecamatan
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.kecamatan || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Kabupaten/Kota
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.kabupaten_kota || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Provinsi
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.Provinsi || userData?.provinsi || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Negara
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.Negara || userData?.negara || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Nama Kepala Keluarga
-                  </label>
-                  <input
-                    required
-                    type="text"
-                    value={namaKepala}
-                    onChange={(e) => {
-                      const upperVal = toUpperNama(e.target.value);
-                      setNamaKepala(upperVal);
-                      setFormData((prev) => ({
-                        ...prev,
-                        nama_kepala_keluarga: upperVal,
-                      }));
-                    }}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 placeholder:normal-case"
-                    placeholder="Masukkan nama kepala keluarga"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Status KK
-                  </label>
-                  <select
-                    value={formData.status_kk}
-                    onChange={(e) =>
-                      setFormData({ ...formData, status_kk: e.target.value })
-                    }
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="">Pilih Status</option>
-                    <option value="Tetap">Tetap</option>
-                    <option value="Kontrak">Kontrak</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Tanggal Mulai Tinggal
-                  </label>
-                  <input
-                    required
-                    type="date"
-                    value={formData.tanggal_daftar}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        tanggal_daftar: e.target.value,
-                      })
-                    }
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                {formData.status_kk === "Kontrak" && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Tanggal Akhir Tinggal
-                    </label>
-                    <input
-                      type="date"
-                      value={formData.tanggal_pindah}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          tanggal_pindah: e.target.value,
-                        })
-                      }
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-                )}
+                {renderCoreAndWargaFormFields()}
+                {renderCreateUserFields()}
 
                 <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -2311,7 +2492,7 @@ const DataKKPage = () => {
         </div>
       )}
 
-      {/* Edit Modal */}
+      {/* Edit Modal (field sama seperti tambah KK, tanpa level akun & password) */}
       {showEditModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto">
@@ -2334,301 +2515,7 @@ const DataKKPage = () => {
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Nomor KK
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.nomor_kk}
-                    onChange={(e) =>
-                      setFormData({ ...formData, nomor_kk: e.target.value })
-                    }
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                    placeholder="Masukkan nomor KK"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    No. WhatsApp / HP
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.no_hp}
-                    onChange={(e) =>
-                      setFormData({ ...formData, no_hp: e.target.value })
-                    }
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                    placeholder="Contoh: 081234567890"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Tanggal Terbit KK
-                  </label>
-                  <input
-                    type="date"
-                    value={formData.tanggal_terbit}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        tanggal_terbit: e.target.value,
-                      })
-                    }
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
-                <div className="relative block-dropdown-container">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Blok Hunian
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      value={blockSearchTerm || selectedBlock}
-                      onChange={(e) => {
-                        setBlockSearchTerm(e.target.value);
-                        setShowBlockDropdown(true);
-                      }}
-                      onFocus={() => setShowBlockDropdown(true)}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                      placeholder="Pilih atau cari blok hunian..."
-                    />
-                    <ChevronDown className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
-
-                    {showBlockDropdown && (
-                      <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-y-auto">
-                        {filteredBlocks.length > 0 ? (
-                          filteredBlocks.map((block) => (
-                            <button
-                              key={block}
-                              type="button"
-                              onClick={() => handleBlockSelection(block)}
-                              className="w-full px-3 py-2 text-left hover:bg-gray-100 focus:bg-gray-100"
-                            >
-                              {block}
-                            </button>
-                          ))
-                        ) : (
-                          <div className="px-3 py-2 text-gray-500">
-                            Tidak ada blok ditemukan
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="relative address-dropdown-container">
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Alamat & No Rumah
-                  </label>
-                  <div className="relative">
-                    <input
-                      type="text"
-                      value={
-                        addressSearchTerm ||
-                        (formData.alamat
-                          ? `${formData.alamat} No. ${formData.no_rumah}`
-                          : "")
-                      }
-                      onChange={(e) => {
-                        setAddressSearchTerm(e.target.value);
-                        setShowAddressDropdown(true);
-                      }}
-                      onFocus={() =>
-                        selectedBlock && setShowAddressDropdown(true)
-                      }
-                      disabled={!selectedBlock}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 disabled:bg-gray-100"
-                      placeholder={
-                        selectedBlock
-                          ? "Pilih alamat dan nomor rumah..."
-                          : "Pilih blok terlebih dahulu"
-                      }
-                    />
-                    <ChevronDown className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
-
-                    {showAddressDropdown && selectedBlock && (
-                      <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-y-auto">
-                        {filteredAddresses.length > 0 ? (
-                          filteredAddresses.map((housing) => (
-                            <button
-                              key={`${housing.blok}-${housing.nomor_rumah}`}
-                              type="button"
-                              onClick={() => handleAddressSelection(housing)}
-                              className="w-full px-3 py-2 text-left hover:bg-gray-100 focus:bg-gray-100"
-                            >
-                              <div className="font-medium">
-                                {housing.alamat} No. {housing.nomor_rumah}
-                              </div>
-                              <div className="text-sm text-gray-500">
-                                Status: {housing.status_hunian} | Pemilik:{" "}
-                                {housing.pemilik}
-                              </div>
-                            </button>
-                          ))
-                        ) : (
-                          <div className="px-3 py-2 text-gray-500">
-                            Tidak ada alamat tersedia untuk blok ini
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    RT
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.RT || userData?.rt || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    RW
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.RW || userData?.rw || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Kelurahan
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.Kelurahan || userData?.kelurahan || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Kecamatan
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.kecamatan || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Kabupaten/Kota
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.kabupaten_kota || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Provinsi
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.Provinsi || userData?.provinsi || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Negara
-                  </label>
-                  <input
-                    type="text"
-                    value={userData?.Negara || userData?.negara || ""}
-                    readOnly
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Nama Kepala Keluarga
-                  </label>
-                  <input
-                    type="text"
-                    value={namaKepala}
-                    onChange={(e) => {
-                      const upperVal = toUpperNama(e.target.value);
-                      setNamaKepala(upperVal);
-                      setFormData((prev) => ({
-                        ...prev,
-                        nama_kepala_keluarga: upperVal,
-                      }));
-                    }}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 placeholder:normal-case"
-                    placeholder="Masukkan nama kepala keluarga"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Status KK
-                  </label>
-                  <select
-                    value={formData.status_kk}
-                    onChange={(e) =>
-                      setFormData({ ...formData, status_kk: e.target.value })
-                    }
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="">Pilih Status</option>
-                    <option value="Tetap">Tetap</option>
-                    <option value="Kontrak">Kontrak</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Tanggal Daftar
-                  </label>
-                  <input
-                    type="date"
-                    value={formData.tanggal_daftar}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        tanggal_daftar: e.target.value,
-                      })
-                    }
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                {formData.status_kk === "Kontrak" && (
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Tanggal Akhir Tinggal
-                    </label>
-                    <input
-                      type="date"
-                      value={formData.tanggal_pindah}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          tanggal_pindah: e.target.value,
-                        })
-                      }
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-                )}
+                {renderCoreAndWargaFormFields()}
 
                 <div className="md:col-span-2">
                   <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -2857,6 +2744,14 @@ const DataKKPage = () => {
                   >
                     {selectedKK.status_kk}
                   </span>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Level Akses
+                  </label>
+                  <p className="text-gray-900">
+                    {selectedKK.level_akses || "Warga"}
+                  </p>
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">

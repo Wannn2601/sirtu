@@ -11,7 +11,6 @@ import {
   FileText,
   Download,
   X,
-  Save,
   Users,
   UserCheck,
   UserX,
@@ -22,30 +21,44 @@ import { firestoreService } from "../../services/firebase"
 import Swal from "sweetalert2"
 import * as XLSX from "xlsx"
 
-const DataWargaPage = () => {
-  const [wargaData, setWargaData] = useState([])
-  const [kkData, setKkData] = useState([])
-  const [pekerjaanData, setPekerjaanData] = useState([])
-  const [currentUser] = useState({ level: "superadmin" }) // Mock user for now
-  const [loading, setLoading] = useState(false)
+const generateRandom8Chars = () => {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
+  let result = ""
+  for (let i = 0; i < 8; i++) {
+    result += chars.charAt(Math.floor(Math.random() * chars.length))
+  }
+  return result
+}
 
-  // State management
-  const [searchTerm, setSearchTerm] = useState("")
-  const [statusPenduduk, setStatusPenduduk] = useState("Keseluruhan")
-  const [statusWarga, setStatusWarga] = useState("Aktif")
-  const [agamaFilter, setAgamaFilter] = useState("Keseluruhan")
-  const [statusDomisili, setStatusDomisili] = useState("Keseluruhan")
-  const [currentPage, setCurrentPage] = useState(1)
-  const [itemsPerPage, setItemsPerPage] = useState(10)
-  const [sortField, setSortField] = useState("id_warga")
-  const [sortDirection, setSortDirection] = useState("asc")
-  const [showModal, setShowModal] = useState(false)
-  const [showDetailModal, setShowDetailModal] = useState(false)
-  const [editingWarga, setEditingWarga] = useState(null)
-  const [selectedWarga, setSelectedWarga] = useState(null)
+const resolveUsernameFromPhoneOrRandom = (phone) => {
+  const cleanedPhone = String(phone || "").trim()
+  const digitsOnly = cleanedPhone.replace(/\D/g, "")
+  if (digitsOnly.length >= 6) {
+    return cleanedPhone
+  }
+  return generateRandom8Chars()
+}
 
-  // Form state
-  const [formData, setFormData] = useState({
+const getKKKey = (kk) => String(kk?.id_kk || kk?.id || "").trim()
+
+const extractKKIdFromWarga = (warga) => {
+  if (warga?.id_kk) return String(warga.id_kk).trim()
+  const idWarga = String(warga?.id_warga || "").trim()
+  if (idWarga.includes(".")) {
+    return idWarga.split(".")[0].trim()
+  }
+  return ""
+}
+
+const getHubunganKeluargaValue = (warga) =>
+  String(
+    warga?.status_hubungan_keluarga ||
+      warga?.hubungan_kk ||
+      warga?.status_dalam_keluarga ||
+      "",
+  ).trim()
+
+const createInitialFormData = () => ({
   // ================= DATA KK =================
   id_kk: "",
   nama_kepala_keluarga: "",
@@ -53,6 +66,7 @@ const DataWargaPage = () => {
   rt: "",
   rw: "",
   kelurahan: "",
+  kecamatan: "",
   kabupaten_kota: "",
   provinsi: "",
   negara: "",
@@ -62,12 +76,14 @@ const DataWargaPage = () => {
   // ================= DATA WARGA =================
   id_warga: "",
   nama: "",
+  jenis_kelamin: "Laki-laki",
   nik: "",
   tempat_lahir: "",
   tanggal_lahir: "",
   agama: "Islam",
   pekerjaan: "",
   no_telepon: "+62",
+  username: "",
 
   // ================= STATUS KEPENDUDUKAN =================
   kewarganegaraan: "WNI",
@@ -87,7 +103,29 @@ const DataWargaPage = () => {
   tanggal_selesai_tinggal: null,
 })
 
+const DataWargaPage = () => {
+  const [wargaData, setWargaData] = useState([])
+  const [kkData, setKkData] = useState([])
+  const [pekerjaanData, setPekerjaanData] = useState([])
+  const [currentUser] = useState({ level: "superadmin" })
+  const [loading, setLoading] = useState(false)
 
+  // State management
+  const [searchTerm, setSearchTerm] = useState("")
+  const [statusPenduduk, setStatusPenduduk] = useState("Keseluruhan")
+  const [statusWarga, setStatusWarga] = useState("Aktif")
+  const [agamaFilter, setAgamaFilter] = useState("Keseluruhan")
+  const [statusDomisili, setStatusDomisili] = useState("Keseluruhan")
+  const [currentPage, setCurrentPage] = useState(1)
+  const [itemsPerPage, setItemsPerPage] = useState(10)
+  const [sortField, setSortField] = useState("id_warga")
+  const [sortDirection, setSortDirection] = useState("asc")
+  const [showModal, setShowModal] = useState(false)
+  const [showDetailModal, setShowDetailModal] = useState(false)
+  const [editingWarga, setEditingWarga] = useState(null)
+  const [selectedWarga, setSelectedWarga] = useState(null)
+
+  const [formData, setFormData] = useState(createInitialFormData)
 
   useEffect(() => {
     loadAllData()
@@ -105,20 +143,17 @@ const DataWargaPage = () => {
   }
 
   const loadWargaData = async () => {
-  try {
-    const data = await firestoreService.getAll("wargaData")
-    // simpan doc.id agar bisa update/delete dengan benar
-    const withIds = Array.isArray(data)
-      ? data.map((item) => ({ ...item, id: item.id }))
-      : []
-    setWargaData(withIds)
-  } catch (error) {
-    console.error("Error loading warga data:", error)
-    setWargaData([])
+    try {
+      const data = await firestoreService.getAll("wargaData")
+      const withIds = Array.isArray(data)
+        ? data.map((item) => ({ ...item, id: item.id }))
+        : []
+      setWargaData(withIds)
+    } catch (error) {
+      console.error("Error loading warga data:", error)
+      setWargaData([])
+    }
   }
-}
-
-
 
   const loadKKData = async () => {
     try {
@@ -133,8 +168,9 @@ const DataWargaPage = () => {
   const loadPekerjaanData = async () => {
     try {
       const data = await firestoreService.getAll("pekerjaan")
-      // Filter hanya yang status = "Aktif"
-      const aktif = Array.isArray(data) ? data.filter((p) => p.status === "Aktif") : []
+      const aktif = Array.isArray(data)
+        ? data.filter((p) => p.status === "Aktif")
+        : []
       setPekerjaanData(aktif)
     } catch (error) {
       console.error("Error loading pekerjaan data:", error)
@@ -142,135 +178,207 @@ const DataWargaPage = () => {
     }
   }
 
- const addWarga = async (data) => {
-  await firestoreService.add("wargaData", data)
-  await loadWargaData()
-}
-
-
-
- const updateWarga = async (id, data) => {
-  await firestoreService.update("wargaData", id, data) // id = Firestore doc.id
-  await loadWargaData()
-}
-
-
-
-  const deleteWarga = async (id) => {
-    console.log("[v0] Deleting warga with ID:", id)
-    await firestoreService.delete("wargaData", id) // Changed from "wargaData" to "warga"
+  const addWarga = async (data) => {
+    await firestoreService.add("wargaData", data)
     await loadWargaData()
   }
 
-  // Filter and sort data
+  const updateWarga = async (id, data) => {
+    await firestoreService.update("wargaData", id, data)
+    await loadWargaData()
+  }
+
+  const deleteWarga = async (id) => {
+    await firestoreService.delete("wargaData", id)
+    await loadWargaData()
+  }
+
+  const findMatchingKK = (warga, listKK = kkData) => {
+    if (!warga || !Array.isArray(listKK) || listKK.length === 0) return null
+
+    const targetIdKK = extractKKIdFromWarga(warga)
+    const targetNoKK = String(warga.no_kk || "").trim()
+    const targetNamaKK = String(
+      warga.nama_kepala_keluarga ||
+        (getHubunganKeluargaValue(warga) === "Kepala Keluarga"
+          ? warga.nama
+          : ""),
+    )
+      .trim()
+      .toLowerCase()
+
+    return (
+      listKK.find((kk) => {
+        const kkKey = getKKKey(kk)
+        const docId = String(kk.id || "").trim()
+        const fieldIdKK = String(kk.id_kk || "").trim()
+
+        if (
+          targetIdKK &&
+          (kkKey === targetIdKK ||
+            docId === targetIdKK ||
+            fieldIdKK === targetIdKK)
+        ) {
+          return true
+        }
+        if (targetNoKK && String(kk.nomor_kk || "").trim() === targetNoKK) {
+          return true
+        }
+        if (
+          targetNamaKK &&
+          String(kk.nama_kepala_keluarga || "")
+            .trim()
+            .toLowerCase() === targetNamaKK
+        ) {
+          return true
+        }
+        return false
+      }) || null
+    )
+  }
+
   const filteredData = useMemo(() => {
     const filtered = wargaData.filter((warga) => {
       const matchesSearch = Object.values(warga).some((value) =>
         value?.toString().toLowerCase().includes(searchTerm.toLowerCase()),
       )
 
-      const matchesStatusPenduduk = statusPenduduk === "Keseluruhan" || warga.status_kependudukan === statusPenduduk
+      const matchesStatusPenduduk =
+        statusPenduduk === "Keseluruhan" ||
+        warga.status_kependudukan === statusPenduduk
 
       const matchesStatusWarga =
         statusWarga === "Keseluruhan" ||
-        (statusWarga === "Aktif" ? warga.status_warga === "Aktif" : warga.status_warga !== "Aktif")
+        (statusWarga === "Aktif"
+          ? warga.status_warga === "Aktif"
+          : warga.status_warga !== "Aktif")
 
-      const matchesAgama = agamaFilter === "Keseluruhan" || warga.agama === agamaFilter
+      const matchesAgama =
+        agamaFilter === "Keseluruhan" || warga.agama === agamaFilter
 
-      const matchesStatusDomisili = statusDomisili === "Keseluruhan" || warga.status_domisili === statusDomisili
+      const matchesStatusDomisili =
+        statusDomisili === "Keseluruhan" ||
+        warga.status_domisili === statusDomisili
 
-      return matchesSearch && matchesStatusPenduduk && matchesStatusWarga && matchesAgama && matchesStatusDomisili
+      return (
+        matchesSearch &&
+        matchesStatusPenduduk &&
+        matchesStatusWarga &&
+        matchesAgama &&
+        matchesStatusDomisili
+      )
     })
 
-    // Sort data
     filtered.sort((a, b) => {
-      const aValue = a[sortField]
-      const bValue = b[sortField]
+      const aValue = a[sortField] || ""
+      const bValue = b[sortField] || ""
 
       if (sortDirection === "asc") {
-        return aValue > bValue ? 1 : -1
+        return aValue.toString().localeCompare(bValue.toString(), "id", {
+          numeric: true,
+        })
       } else {
-        return aValue < bValue ? 1 : -1
+        return bValue.toString().localeCompare(aValue.toString(), "id", {
+          numeric: true,
+        })
       }
     })
 
     return filtered
-  }, [wargaData, searchTerm, statusPenduduk, statusWarga, agamaFilter, statusDomisili, sortField, sortDirection])
+  }, [
+    wargaData,
+    searchTerm,
+    statusPenduduk,
+    statusWarga,
+    agamaFilter,
+    statusDomisili,
+    sortField,
+    sortDirection,
+  ])
 
-  // Pagination
   const totalPages = Math.ceil(filteredData.length / itemsPerPage)
   const startIndex = (currentPage - 1) * itemsPerPage
   const endIndex = startIndex + itemsPerPage
   const currentData = filteredData.slice(startIndex, endIndex)
 
-  // Statistics
   const totalWarga = wargaData.length
-  const pendudukTetap = wargaData.filter((w) => w.status_kependudukan === "Penduduk Tetap").length
-  const pendudukTidakTetap = wargaData.filter((w) => w.status_kependudukan === "Penduduk Tidak Tetap").length
+  const pendudukTetap = wargaData.filter(
+    (w) => w.status_kependudukan === "Penduduk Tetap",
+  ).length
+  const pendudukTidakTetap = wargaData.filter(
+    (w) => w.status_kependudukan === "Penduduk Tidak Tetap",
+  ).length
 
-  // Handle form changes
   const handleInputChange = (e) => {
-  const { name, value } = e.target
-  setFormData((prev) => {
-    const newData = { ...prev, [name]: value }
+    const { name, value } = e.target
+    setFormData((prev) => {
+      const newData = { ...prev, [name]: value }
 
-    // Jika pilih KK → isi data otomatis
-    if (name === "id_kk") {
-      const selectedKK = kkData.find((kk) => kk.id_kk === value)
-      if (selectedKK) {
-        newData.nama_kepala_keluarga = selectedKK.nama_kepala_keluarga
-        newData.no_kk = selectedKK.nomor_kk
-        newData.alamat_tinggal = `${selectedKK.alamat}, No ${selectedKK.no_rumah}`
+      if (name === "id_kk") {
+        const selectedKK = kkData.find((kk) => getKKKey(kk) === value)
+        if (selectedKK) {
+          const kkKey = getKKKey(selectedKK)
+          newData.id_kk = kkKey
+          newData.nama_kepala_keluarga = selectedKK.nama_kepala_keluarga || ""
+          newData.no_kk = selectedKK.nomor_kk || ""
+          newData.alamat_tinggal = [
+            String(selectedKK.alamat || "").trim(),
+            selectedKK.no_rumah ? `No ${String(selectedKK.no_rumah).trim()}` : "",
+          ]
+            .filter(Boolean)
+            .join(", ")
 
-        // isi field tambahan
-        newData.rt = selectedKK.rt || ""
-        newData.rw = selectedKK.rw || ""
-        newData.kelurahan = selectedKK.kelurahan || ""
-        newData.kabupaten_kota = selectedKK.kabupaten_kota || ""
-        newData.provinsi = selectedKK.provinsi || ""
-        newData.negara = selectedKK.negara || ""
-        newData.tanggal_terbit_kk = selectedKK.tanggal_terbit || ""
+          newData.rt = selectedKK.rt || ""
+          newData.rw = selectedKK.rw || ""
+          newData.kelurahan = selectedKK.kelurahan || ""
+          newData.kecamatan = selectedKK.kecamatan || ""
+          newData.kabupaten_kota = selectedKK.kabupaten_kota || ""
+          newData.provinsi = selectedKK.provinsi || ""
+          newData.negara = selectedKK.negara || ""
+          newData.tanggal_terbit_kk = selectedKK.tanggal_terbit || ""
 
-        // status kependudukan
-        newData.status_kependudukan =
-          selectedKK.status_kk === "Tetap" ? "Penduduk Tetap" : "Penduduk Tidak Tetap"
+          newData.status_kependudukan =
+            selectedKK.status_kk === "Tetap"
+              ? "Penduduk Tetap"
+              : "Penduduk Tidak Tetap"
 
-        // tanggal register default ikut KK
-        newData.tanggal_register = selectedKK.tanggal_daftar_kk
+          if (selectedKK.tanggal_daftar_kk) {
+            newData.tanggal_register = selectedKK.tanggal_daftar_kk
+          }
+
+          if (!editingWarga) {
+            const existingIds = wargaData
+              .filter((w) => w.id_kk === kkKey)
+              .map((w) =>
+                Number.parseInt(String(w.id_warga || "").split(".")[1], 10),
+              )
+              .filter((n) => Number.isFinite(n))
+              .sort((a, b) => b - a)
+
+            const nextNumber = existingIds.length > 0 ? existingIds[0] + 1 : 1
+            newData.id_warga = `${kkKey}.${nextNumber.toString().padStart(2, "0")}`
+          }
+        }
       }
-    }
 
-    // hubungan dalam keluarga
-    if (name === "status_kependudukan" && value === "Penduduk Tetap") {
-      newData.status_hubungan_keluarga = ""
-    }
+      if (name === "status_hubungan_keluarga") {
+        newData.hubungan_kk = value
+        if (value === "Kepala Keluarga" && newData.nama && !newData.nama_kepala_keluarga) {
+          newData.nama_kepala_keluarga = newData.nama
+        }
+        if (value !== "Lainnya") {
+          newData.hubungan_lainnya = ""
+        }
+      }
 
-    if (name === "status_hubungan_keluarga" && value !== "Lainnya") {
-      newData.hubungan_lainnya = ""
-    }
+      if (name === "status_domisili" && value === "Tinggal") {
+        newData.alamat_lain = ""
+      }
 
-    if (name === "status_domisili" && value === "Tinggal") {
-      newData.alamat_lain = ""
-    }
+      return newData
+    })
+  }
 
-    // auto generate id warga
-    if (name === "id_kk" && !editingWarga) {
-      const existingIds = wargaData
-        .filter((w) => w.id_kk === value)
-        .map((w) => Number.parseInt(w.id_warga.split(".")[1]))
-        .sort((a, b) => b - a)
-
-      const nextNumber = existingIds.length > 0 ? existingIds[0] + 1 : 1
-      newData.id_warga = `${value}.${nextNumber.toString().padStart(2, "0")}`
-    }
-
-    return newData
-  })
-}
-
-
-
-  // Handle sort
   const handleSort = (field) => {
     if (sortField === field) {
       setSortDirection(sortDirection === "asc" ? "desc" : "asc")
@@ -281,132 +389,201 @@ const DataWargaPage = () => {
   }
 
   const handleSubmit = async (e) => {
-  e.preventDefault()
-  e.stopPropagation()
+    e.preventDefault()
+    e.stopPropagation()
 
-  const result = await Swal.fire({
-    title: "Konfirmasi Simpan",
-    text: `Apakah Anda yakin ingin ${editingWarga ? "mengubah" : "menambahkan"} data warga ini?`,
-    icon: "question",
-    showCancelButton: true,
-    confirmButtonText: "Ya, Simpan",
-    cancelButtonText: "Batal",
-    confirmButtonColor: "#10b981",
-    cancelButtonColor: "#ef4444",
-    customClass: {
-      popup: "max-h-screen overflow-y-auto",
-    },
-  })
-
-  if (!result.isConfirmed) return
-
-  // 🔹 Validasi NIK
-  if (formData.nik.length !== 16) {
-    Swal.fire({
-      title: "Error",
-      text: "NIK harus 16 digit",
-      icon: "error",
-      customClass: { popup: "max-h-screen overflow-y-auto" },
+    const result = await Swal.fire({
+      title: "Konfirmasi Simpan",
+      text: `Apakah Anda yakin ingin ${
+        editingWarga ? "mengubah" : "menambahkan"
+      } data warga ini?`,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Ya, Simpan",
+      cancelButtonText: "Batal",
+      confirmButtonColor: "#10b981",
+      cancelButtonColor: "#ef4444",
+      customClass: {
+        popup: "max-h-screen overflow-y-auto",
+      },
     })
-    return
-  }
 
-  // 🔹 Validasi No. Telepon
-  if (!formData.no_telepon.startsWith("+62")) {
-    Swal.fire({
-      title: "Error",
-      text: "Nomor telepon harus dimulai dengan +62",
-      icon: "error",
-      customClass: { popup: "max-h-screen overflow-y-auto" },
-    })
-    return
-  }
+    if (!result.isConfirmed) return
 
-  // 🔹 Cek duplikat ID Warga hanya saat tambah baru
-  if (!editingWarga) {
-    const existingWarga = wargaData.find((w) => w.id_warga === formData.id_warga)
-    if (existingWarga) {
+    if (String(formData.nik || "").trim().length !== 16) {
       Swal.fire({
         title: "Error",
-        text: "ID Warga sudah digunakan, silahkan buat ID lain atau batal.",
+        text: "NIK harus 16 digit",
         icon: "error",
         customClass: { popup: "max-h-screen overflow-y-auto" },
       })
       return
     }
-  }
 
-  try {
-    if (editingWarga) {
-      // ✅ PAKAI doc.id dari Firestore, bukan id_warga
-      await updateWarga(editingWarga.id, formData)
+    if (!String(formData.no_telepon || "").startsWith("+62")) {
       Swal.fire({
-        title: "Berhasil",
-        text: "Data warga berhasil diperbarui",
-        icon: "success",
+        title: "Error",
+        text: "Nomor telepon harus dimulai dengan +62",
+        icon: "error",
         customClass: { popup: "max-h-screen overflow-y-auto" },
       })
-    } else {
-      await addWarga(formData)
+      return
+    }
+
+    const resolvedIdWarga =
+      String(formData.id_warga || "").trim() ||
+      (editingWarga?.id_warga
+        ? String(editingWarga.id_warga).trim()
+        : `${formData.id_kk || "KK"}.${Date.now()}`)
+
+    if (!editingWarga) {
+      const existingWarga = wargaData.find(
+        (w) => w.id_warga === resolvedIdWarga,
+      )
+      if (existingWarga) {
+        Swal.fire({
+          title: "Error",
+          text: "ID Warga sudah digunakan, silahkan buat ID lain atau batal.",
+          icon: "error",
+          customClass: { popup: "max-h-screen overflow-y-auto" },
+        })
+        return
+      }
+    }
+
+    const hubunganFinal =
+      formData.status_kependudukan === "Penduduk Tetap"
+        ? formData.status_hubungan_keluarga || formData.hubungan_kk || ""
+        : ""
+
+    const payload = {
+      ...formData,
+      id_warga: resolvedIdWarga,
+      status_hubungan_keluarga: hubunganFinal,
+      hubungan_kk: hubunganFinal,
+      hubungan_lainnya:
+        hubunganFinal === "Lainnya" ? formData.hubungan_lainnya || "" : "",
+    }
+
+    try {
+      const now = new Date()
+      if (editingWarga) {
+        await updateWarga(editingWarga.id, {
+          ...payload,
+          updatedAt: now,
+        })
+        Swal.fire({
+          title: "Berhasil",
+          text: "Data warga berhasil diperbarui",
+          icon: "success",
+          customClass: { popup: "max-h-screen overflow-y-auto" },
+        })
+      } else {
+        const generatedUsername = resolveUsernameFromPhoneOrRandom(
+          formData.no_telepon,
+        )
+        await addWarga({
+          ...payload,
+          username: generatedUsername,
+          createdAt: now,
+          updatedAt: now,
+        })
+        Swal.fire({
+          title: "Berhasil",
+          text: "Data warga berhasil ditambahkan",
+          icon: "success",
+          customClass: { popup: "max-h-screen overflow-y-auto" },
+        })
+      }
+
+      setShowModal(false)
+      resetForm()
+    } catch (error) {
       Swal.fire({
-        title: "Berhasil",
-        text: "Data warga berhasil ditambahkan",
-        icon: "success",
+        title: "Error",
+        text: "Terjadi kesalahan saat menyimpan data",
+        icon: "error",
         customClass: { popup: "max-h-screen overflow-y-auto" },
       })
     }
-
-    setShowModal(false)
-    resetForm()
-  } catch (error) {
-    Swal.fire({
-      title: "Error",
-      text: "Terjadi kesalahan saat menyimpan data",
-      icon: "error",
-      customClass: { popup: "max-h-screen overflow-y-auto" },
-    })
   }
-}
 
-
-  // Reset form
   const resetForm = () => {
-    setFormData({
-      id_warga: "",
-      nama: "",
-      nik: "",
-      id_kk: "",
-      nama_kepala_keluarga: "",
-      no_kk: "",
-      status_kependudukan: "",
-      alamat_tinggal: "",
-      hubungan_kk: "",
-      status_dalam_keluarga: "",
-      tempat_lahir: "",
-      tanggal_lahir: "",
-      agama: "Islam",
-      pekerjaan: "",
-      tanggal_register: new Date().toISOString().split("T")[0],
-      status_domisili: "Tinggal",
-      no_telepon: "+62",
-      alamat_lain: "",
-      tanggal_selesai_tinggal: null,
-      status_warga: "Aktif",
-      rt:"",
-    rw: "",
-    kelurahan:"",
-    kecamatan: "",
-    kabupaten_kota: "",
-    provinsi: "",
-    negara: "",
-    })
+    setFormData(createInitialFormData())
     setEditingWarga(null)
   }
 
-  // Handle edit
-  const handleEdit = (warga) => {
+  const handleEdit = async (warga) => {
+    let latestKKData = kkData
+    if (!Array.isArray(latestKKData) || latestKKData.length === 0) {
+      try {
+        const freshKK = await firestoreService.getAll("kkData")
+        if (Array.isArray(freshKK)) {
+          latestKKData = freshKK
+          setKkData(freshKK)
+        }
+      } catch (err) {
+        console.error("Error reloading kkData on edit:", err)
+      }
+    }
+
+    const matchedKK = findMatchingKK(warga, latestKKData)
+    const resolvedHubungan = getHubunganKeluargaValue(warga)
+    const resolvedKKKey = matchedKK
+      ? getKKKey(matchedKK)
+      : extractKKIdFromWarga(warga)
+
+    const resolvedNamaKK =
+      warga.nama_kepala_keluarga ||
+      matchedKK?.nama_kepala_keluarga ||
+      (resolvedHubungan === "Kepala Keluarga" ? warga.nama : "")
+
+    const resolvedStatusKependudukan =
+      warga.status_kependudukan ||
+      (matchedKK?.status_kk === "Tetap"
+        ? "Penduduk Tetap"
+        : matchedKK
+          ? "Penduduk Tidak Tetap"
+          : "")
+
     setEditingWarga(warga)
-    setFormData(warga)
+    setFormData({
+      ...createInitialFormData(),
+      ...warga,
+      id_kk: resolvedKKKey,
+      nama_kepala_keluarga: resolvedNamaKK,
+      alamat_tinggal:
+        warga.alamat_tinggal ||
+        (matchedKK
+          ? [
+              String(matchedKK.alamat || "").trim(),
+              matchedKK.no_rumah ? `No ${String(matchedKK.no_rumah).trim()}` : "",
+            ]
+              .filter(Boolean)
+              .join(", ")
+          : ""),
+      rt: warga.rt || matchedKK?.rt || "",
+      rw: warga.rw || matchedKK?.rw || "",
+      kelurahan: warga.kelurahan || matchedKK?.kelurahan || "",
+      kecamatan: warga.kecamatan || matchedKK?.kecamatan || "",
+      kabupaten_kota: warga.kabupaten_kota || matchedKK?.kabupaten_kota || "",
+      provinsi: warga.provinsi || matchedKK?.provinsi || "",
+      negara: warga.negara || matchedKK?.negara || "",
+      no_kk: warga.no_kk || matchedKK?.nomor_kk || "",
+      tanggal_terbit_kk:
+        warga.tanggal_terbit_kk || matchedKK?.tanggal_terbit || "",
+      jenis_kelamin: warga.jenis_kelamin || "Laki-laki",
+      agama: warga.agama || "Islam",
+      pekerjaan: warga.pekerjaan || "",
+      kewarganegaraan: warga.kewarganegaraan || "WNI",
+      status_perkawinan: warga.status_perkawinan || "Belum Kawin",
+      status_kependudukan: resolvedStatusKependudukan,
+      status_hubungan_keluarga: resolvedHubungan,
+      hubungan_kk: resolvedHubungan,
+      hubungan_lainnya: warga.hubungan_lainnya || "",
+      status_domisili: warga.status_domisili || "Tinggal",
+      alamat_lain: warga.alamat_lain || "",
+    })
     setShowModal(true)
   }
 
@@ -437,7 +614,7 @@ const DataWargaPage = () => {
 
     if (result.isConfirmed) {
       try {
-        await deleteWarga(warga.id) // Changed from warga.id_warga to warga.id
+        await deleteWarga(warga.id)
         Swal.fire({
           title: "Berhasil",
           text: "Data warga berhasil dihapus",
@@ -483,13 +660,48 @@ const DataWargaPage = () => {
     resetForm()
   }
 
-  // Handle detail view
   const handleDetail = (warga) => {
-    setSelectedWarga(warga)
+    const matchedKK = findMatchingKK(warga)
+    const resolvedHubungan = getHubunganKeluargaValue(warga)
+
+    setSelectedWarga({
+      ...warga,
+      nama_kepala_keluarga:
+        warga.nama_kepala_keluarga ||
+        matchedKK?.nama_kepala_keluarga ||
+        (resolvedHubungan === "Kepala Keluarga" ? warga.nama : "-"),
+      alamat_tinggal:
+        warga.alamat_tinggal ||
+        (matchedKK
+          ? [
+              String(matchedKK.alamat || "").trim(),
+              matchedKK.no_rumah ? `No ${String(matchedKK.no_rumah).trim()}` : "",
+            ]
+              .filter(Boolean)
+              .join(", ")
+          : "-"),
+      rt: warga.rt || matchedKK?.rt || "-",
+      rw: warga.rw || matchedKK?.rw || "-",
+      kelurahan: warga.kelurahan || matchedKK?.kelurahan || "-",
+      kabupaten_kota: warga.kabupaten_kota || matchedKK?.kabupaten_kota || "-",
+      provinsi: warga.provinsi || matchedKK?.provinsi || "-",
+      negara: warga.negara || matchedKK?.negara || "-",
+      no_kk: warga.no_kk || matchedKK?.nomor_kk || "-",
+      tanggal_terbit_kk:
+        warga.tanggal_terbit_kk || matchedKK?.tanggal_terbit || "-",
+      status_kependudukan:
+        warga.status_kependudukan ||
+        (matchedKK?.status_kk === "Tetap"
+          ? "Penduduk Tetap"
+          : matchedKK
+            ? "Penduduk Tidak Tetap"
+            : "-"),
+      status_hubungan_keluarga: resolvedHubungan || "-",
+      pekerjaan: warga.pekerjaan || "-",
+    })
     setShowDetailModal(true)
   }
 
-  // Export functions
   const exportToPDF = () => {
     const printWindow = window.open("", "_blank")
     const htmlContent = `
@@ -517,6 +729,7 @@ const DataWargaPage = () => {
                 <th rowspan="2">No</th>
                 <th rowspan="2">ID Warga</th>
                 <th rowspan="2">Nama</th>
+                <th rowspan="2">Jenis Kelamin</th>
                 <th rowspan="2">Alamat</th>
                 <th rowspan="2">NIK</th>
                 <th rowspan="2">Tempat</th>
@@ -537,17 +750,18 @@ const DataWargaPage = () => {
                   (warga, index) => `
                 <tr>
                   <td>${index + 1}</td>
-                  <td>${warga.id_warga}</td>
-                  <td>${warga.nama}</td>
-                  <td>${warga.alamat_tinggal}</td>
-                  <td>${warga.nik}</td>
-                  <td>${warga.tempat_lahir}</td>
-                  <td>${warga.tanggal_lahir}</td>
-                  <td>${warga.no_telepon}</td>
-                  <td>${warga.tanggal_register}</td>
+                  <td>${warga.id_warga || "-"}</td>
+                  <td>${warga.nama || "-"}</td>
+                  <td>${warga.jenis_kelamin || "-"}</td>
+                  <td>${warga.alamat_tinggal || "-"}</td>
+                  <td>${warga.nik || "-"}</td>
+                  <td>${warga.tempat_lahir || "-"}</td>
+                  <td>${warga.tanggal_lahir || "-"}</td>
+                  <td>${warga.no_telepon || "-"}</td>
+                  <td>${warga.tanggal_register || "-"}</td>
                   <td>${warga.tanggal_selesai_tinggal || "-"}</td>
-                  <td>${warga.status_dalam_keluarga}</td>
-                  <td>${warga.status_domisili}</td>
+                  <td>${getHubunganKeluargaValue(warga) || "-"}</td>
+                  <td>${warga.status_domisili || "-"}</td>
                 </tr>
               `,
                 )
@@ -566,17 +780,18 @@ const DataWargaPage = () => {
   const exportToExcel = () => {
     const exportData = filteredData.map((warga, index) => ({
       No: index + 1,
-      "ID Warga": warga.id_warga,
-      Nama: warga.nama,
-      Alamat: warga.alamat_tinggal,
-      NIK: warga.nik,
-      "Tempat Lahir": warga.tempat_lahir,
-      "Tanggal Lahir": warga.tanggal_lahir,
-      "No Telepon": warga.no_telepon,
-      "Tanggal Terdaftar": warga.tanggal_register,
+      "ID Warga": warga.id_warga || "-",
+      Nama: warga.nama || "-",
+      "Jenis Kelamin": warga.jenis_kelamin || "-",
+      Alamat: warga.alamat_tinggal || "-",
+      NIK: warga.nik || "-",
+      "Tempat Lahir": warga.tempat_lahir || "-",
+      "Tanggal Lahir": warga.tanggal_lahir || "-",
+      "No Telepon": warga.no_telepon || "-",
+      "Tanggal Terdaftar": warga.tanggal_register || "-",
       "Tanggal Selesai Tinggal": warga.tanggal_selesai_tinggal || "-",
-      "Status Keluarga": warga.status_dalam_keluarga,
-      "Status Domisili": warga.status_domisili,
+      "Status Keluarga": getHubunganKeluargaValue(warga) || "-",
+      "Status Domisili": warga.status_domisili || "-",
     }))
 
     const ws = XLSX.utils.json_to_sheet(exportData)
@@ -625,7 +840,9 @@ const DataWargaPage = () => {
       <div className="bg-white rounded-lg shadow-sm border p-4 mb-6">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Status Penduduk</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Status Penduduk
+            </label>
             <select
               value={statusPenduduk}
               onChange={(e) => setStatusPenduduk(e.target.value)}
@@ -638,7 +855,9 @@ const DataWargaPage = () => {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Status Warga</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Status Warga
+            </label>
             <select
               value={statusWarga}
               onChange={(e) => setStatusWarga(e.target.value)}
@@ -651,7 +870,9 @@ const DataWargaPage = () => {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Agama</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Agama
+            </label>
             <select
               value={agamaFilter}
               onChange={(e) => setAgamaFilter(e.target.value)}
@@ -669,7 +890,9 @@ const DataWargaPage = () => {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Status
+            </label>
             <select
               value={statusDomisili}
               onChange={(e) => setStatusDomisili(e.target.value)}
@@ -678,8 +901,12 @@ const DataWargaPage = () => {
               <option value="Keseluruhan">Keseluruhan</option>
               <option value="Tinggal">Tinggal</option>
               <option value="Meninggal">Meninggal</option>
-              <option value="Tinggal diluar kota/wilayah lain">Tinggal di luar kota/wilayah lain</option>
-              <option value="Tinggal diluar negeri">Tinggal di luar negeri</option>
+              <option value="Tinggal diluar kota/wilayah lain">
+                Tinggal di luar kota/wilayah lain
+              </option>
+              <option value="Tinggal diluar negeri">
+                Tinggal di luar negeri
+              </option>
             </select>
           </div>
         </div>
@@ -687,7 +914,10 @@ const DataWargaPage = () => {
         <div className="flex flex-col sm:flex-row gap-4">
           <div className="flex-1">
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={20} />
+              <Search
+                className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"
+                size={20}
+              />
               <input
                 type="text"
                 placeholder="Cari data warga..."
@@ -715,143 +945,192 @@ const DataWargaPage = () => {
 
       {/* Table */}
       <div className="bg-white rounded-lg shadow-sm border overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-gray-50">
-              <tr>
-                <th
-                  rowSpan={2}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
-                >
-                  <button
-                    onClick={() => handleSort("id_warga")}
-                    className="flex items-center gap-1 hover:text-gray-700"
+        {loading ? (
+          <div className="flex items-center justify-center py-12">
+            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-600"></div>
+            <span className="ml-2 text-gray-600">Memuat data...</span>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
                   >
-                    ID Warga
-                    {sortField === "id_warga" &&
-                      (sortDirection === "asc" ? <ChevronUp size={14} /> : <ChevronDown size={14} />)}
-                  </button>
-                </th>
-                <th
-                  rowSpan={2}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
-                >
-                  <button onClick={() => handleSort("nama")} className="flex items-center gap-1 hover:text-gray-700">
-                    Nama
-                    {sortField === "nama" &&
-                      (sortDirection === "asc" ? <ChevronUp size={14} /> : <ChevronDown size={14} />)}
-                  </button>
-                </th>
-                <th
-                  rowSpan={2}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
-                >
-                  Alamat
-                </th>
-                <th
-                  rowSpan={2}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
-                >
-                  NIK
-                </th>
-                <th
-                  rowSpan={2}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
-                >
-                  Tempat
-                </th>
-                <th
-                  rowSpan={2}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
-                >
-                  Tanggal Lahir
-                </th>
-                <th
-                  rowSpan={2}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
-                >
-                  No Telepon
-                </th>
-                <th
-                  colSpan={2}
-                  className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
-                >
-                  Tanggal
-                </th>
-                <th
-                  rowSpan={2}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
-                >
-                  Status Keluarga
-                </th>
-                <th
-                  rowSpan={2}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
-                >
-                  Status Domisili
-                </th>
-                <th
-                  rowSpan={2}
-                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"
-                >
-                  AKSI
-                </th>
-              </tr>
-              <tr>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r">
-                  Terdaftar
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r">
-                  Selesai Tinggal
-                </th>
-              </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-gray-200">
-              {currentData.map((warga, index) => (
-                <tr key={warga.id_warga} className="hover:bg-gray-50">
-                  <td className="px-4 py-3 text-sm text-gray-900 border-r">{warga.id_warga}</td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border-r">{warga.nama}</td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border-r">{warga.alamat_tinggal}</td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border-r">{warga.nik}</td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border-r">{warga.tempat_lahir}</td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border-r">{warga.tanggal_lahir}</td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border-r">{warga.no_telepon}</td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border-r">{warga.tanggal_register}</td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border-r">{warga.tanggal_selesai_tinggal || "-"}</td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border-r">{warga.status_dalam_keluarga}</td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border-r">{warga.status_domisili}</td>
-                  <td className="px-4 py-3 text-sm text-gray-900">
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => handleEdit(warga)}
-                        className="text-blue-600 hover:text-blue-800 p-1"
-                        title="Edit"
-                      >
-                        <Edit size={16} />
-                      </button>
-                      <button
-                        onClick={() => handleDetail(warga)}
-                        className="text-green-600 hover:text-green-800 p-1"
-                        title="Detail"
-                      >
-                        <Eye size={16} />
-                      </button>
-                      {currentUser?.level === "superadmin" && (
-                        <button
-                          onClick={() => handleDelete(warga)}
-                          className="text-red-600 hover:text-red-800 p-1"
-                          title="Hapus"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      )}
-                    </div>
-                  </td>
+                    <button
+                      onClick={() => handleSort("id_warga")}
+                      className="flex items-center gap-1 hover:text-gray-700"
+                    >
+                      ID Warga
+                      {sortField === "id_warga" &&
+                        (sortDirection === "asc" ? (
+                          <ChevronUp size={14} />
+                        ) : (
+                          <ChevronDown size={14} />
+                        ))}
+                    </button>
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
+                  >
+                    <button
+                      onClick={() => handleSort("nama")}
+                      className="flex items-center gap-1 hover:text-gray-700"
+                    >
+                      Nama
+                      {sortField === "nama" &&
+                        (sortDirection === "asc" ? (
+                          <ChevronUp size={14} />
+                        ) : (
+                          <ChevronDown size={14} />
+                        ))}
+                    </button>
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
+                  >
+                    Jenis Kelamin
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
+                  >
+                    Alamat
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
+                  >
+                    NIK
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
+                  >
+                    Tempat
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
+                  >
+                    Tanggal Lahir
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
+                  >
+                    No Telepon
+                  </th>
+                  <th
+                    colSpan={2}
+                    className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
+                  >
+                    Tanggal
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
+                  >
+                    Status Keluarga
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r"
+                  >
+                    Status Domisili
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"
+                  >
+                    AKSI
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                <tr>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r">
+                    Terdaftar
+                  </th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider border-r">
+                    Selesai Tinggal
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="bg-white divide-y divide-gray-200">
+                {currentData.map((warga) => (
+                  <tr key={warga.id} className="hover:bg-gray-50">
+                    <td className="px-4 py-3 text-sm text-gray-900 border-r">
+                      {warga.id_warga || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border-r">
+                      {warga.nama || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border-r">
+                      {warga.jenis_kelamin || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border-r">
+                      {warga.alamat_tinggal || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border-r">
+                      {warga.nik || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border-r">
+                      {warga.tempat_lahir || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border-r">
+                      {warga.tanggal_lahir || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border-r">
+                      {warga.no_telepon || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border-r">
+                      {warga.tanggal_register || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border-r">
+                      {warga.tanggal_selesai_tinggal || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border-r">
+                      {getHubunganKeluargaValue(warga) || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border-r">
+                      {warga.status_domisili || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900">
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => handleEdit(warga)}
+                          className="text-blue-600 hover:text-blue-800 p-1"
+                          title="Edit"
+                        >
+                          <Edit size={16} />
+                        </button>
+                        <button
+                          onClick={() => handleDetail(warga)}
+                          className="text-green-600 hover:text-green-800 p-1"
+                          title="Detail"
+                        >
+                          <Eye size={16} />
+                        </button>
+                        {currentUser?.level === "superadmin" && (
+                          <button
+                            onClick={() => handleDelete(warga)}
+                            className="text-red-600 hover:text-red-800 p-1"
+                            title="Hapus"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         {/* Pagination */}
         <div className="px-6 py-3 flex items-center justify-between border-t border-gray-200">
@@ -874,9 +1153,16 @@ const DataWargaPage = () => {
           <div className="hidden sm:flex-1 sm:flex sm:items-center sm:justify-between">
             <div>
               <p className="text-sm text-gray-700">
-                Menampilkan <span className="font-medium">{startIndex + 1}</span> sampai{" "}
-                <span className="font-medium">{Math.min(endIndex, filteredData.length)}</span> dari{" "}
-                <span className="font-medium">{filteredData.length}</span> data
+                Menampilkan{" "}
+                <span className="font-medium">
+                  {filteredData.length === 0 ? 0 : startIndex + 1}
+                </span>{" "}
+                sampai{" "}
+                <span className="font-medium">
+                  {Math.min(endIndex, filteredData.length)}
+                </span>{" "}
+                dari <span className="font-medium">{filteredData.length}</span>{" "}
+                data
               </p>
             </div>
             <div>
@@ -947,7 +1233,9 @@ const DataWargaPage = () => {
             </div>
             <div>
               <p className="text-sm text-gray-600">Penduduk Tidak Tetap</p>
-              <p className="text-2xl font-bold text-gray-900">{pendudukTidakTetap}</p>
+              <p className="text-2xl font-bold text-gray-900">
+                {pendudukTidakTetap}
+              </p>
             </div>
           </div>
         </div>
@@ -984,198 +1272,411 @@ const DataWargaPage = () => {
                   </button>
                 </div>
 
-
-
                 <form onSubmit={handleSubmit} className="space-y-6">
-  {/* ================= DATA KK ================= */}
-  <h2 className="font-bold">DATA KK</h2>
-<div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-  <div>
-    <label className="block text-sm font-medium">Kepala Keluarga *</label>
-    <select
-      name="id_kk"
-      value={formData.id_kk}
-      onChange={handleInputChange}
-      required
-      className="w-full border px-3 py-2 rounded-lg"
-    >
-      <option value="">Pilih KK</option>
-      {kkData.map((kk) => (
-        <option key={kk.id_kk} value={kk.id_kk}>
-          {kk.nama_kepala_keluarga} - {kk.alamat} (No {kk.no_rumah})
-        </option>
-      ))}
-    </select>
-  </div>
-  <div>
-    <label className="block text-sm">Alamat Tinggal</label>
-    <input type="text" value={formData.alamat_tinggal} readOnly className="w-full border px-3 py-2 bg-gray-100" />
-  </div>
-  <div>
-    <label className="block text-sm">RT</label>
-    <input type="text" name="rt" value={formData.rt} readOnly className="w-full border px-3 py-2 bg-gray-100" />
-  </div>
-  <div>
-    <label className="block text-sm">RW</label>
-    <input type="text" name="rw" value={formData.rw} readOnly className="w-full border px-3 py-2 bg-gray-100" />
-  </div>
-  <div>
-    <label className="block text-sm">Kelurahan</label>
-    <input type="text" name="kelurahan" value={formData.kelurahan} readOnly className="w-full border px-3 py-2 bg-gray-100" />
-  </div>
-  <div>
-    <label className="block text-sm">Kabupaten/Kota</label>
-    <input type="text" name="kabupaten_kota" value={formData.kabupaten_kota} readOnly className="w-full border px-3 py-2 bg-gray-100" />
-  </div>
-  <div>
-    <label className="block text-sm">Provinsi</label>
-    <input type="text" name="provinsi" value={formData.provinsi} readOnly className="w-full border px-3 py-2 bg-gray-100" />
-  </div>
-  <div>
-    <label className="block text-sm">Negara</label>
-    <input type="text" name="negara" value={formData.negara} readOnly className="w-full border px-3 py-2 bg-gray-100" />
-  </div>
-  <div>
-    <label className="block text-sm">No KK</label>
-    <input type="text" name="no_kk" value={formData.no_kk} readOnly className="w-full border px-3 py-2 bg-gray-100" />
-  </div>
-  <div>
-    <label className="block text-sm">Tanggal Terbit KK</label>
-    <input type="date" name="tanggal_terbit_kk" value={formData.tanggal_terbit_kk} readOnly className="w-full border px-3 py-2 bg-gray-100" />
-  </div>
-</div>
+                  {/* id_warga disembunyikan (hidden) */}
+                  <input
+                    type="hidden"
+                    name="id_warga"
+                    value={formData.id_warga}
+                  />
 
-  {/* ================= DATA WARGA ================= */}
-  <h2 className="font-bold">DATA WARGA</h2>
-  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-    <div>
-      <label className="block text-sm">ID Warga *</label>
-      <input type="text" name="id_warga" value={formData.id_warga} onChange={handleInputChange} disabled={editingWarga} required className="w-full border px-3 py-2" />
-    </div>
-    <div>
-      <label className="block text-sm">Nama *</label>
-      <input type="text" name="nama" value={formData.nama} onChange={handleInputChange} required className="w-full border px-3 py-2" />
-    </div>
-    <div>
-      <label className="block text-sm">NIK (16 digit) *</label>
-      <input type="text" name="nik" value={formData.nik} onChange={handleInputChange} maxLength={16} pattern="[0-9]{16}" required className="w-full border px-3 py-2" />
-    </div>
-    <div>
-      <label className="block text-sm">Tempat Lahir *</label>
-      <input type="text" name="tempat_lahir" value={formData.tempat_lahir} onChange={handleInputChange} required className="w-full border px-3 py-2" />
-    </div>
-    <div>
-      <label className="block text-sm">Tanggal Lahir *</label>
-      <input type="date" name="tanggal_lahir" value={formData.tanggal_lahir} onChange={handleInputChange} required className="w-full border px-3 py-2" />
-    </div>
-    <div>
-      <label className="block text-sm">Agama *</label>
-      <select name="agama" value={formData.agama} onChange={handleInputChange} required className="w-full border px-3 py-2">
-        <option value="Islam">Islam</option>
-        <option value="Kristen">Kristen</option>
-        <option value="Katholik">Katholik</option>
-        <option value="Hindu">Hindu</option>
-        <option value="Budha">Budha</option>
-        <option value="Kepercayaan">Kepercayaan</option>
-        <option value="Lain-Lain">Lain-Lain</option>
-      </select>
-    </div>
-    <div>
-      <label className="block text-sm">Pekerjaan *</label>
-      <select name="pekerjaan" value={formData.pekerjaan} onChange={handleInputChange} required className="w-full border px-3 py-2">
-        <option value="">Pilih</option>
-        {pekerjaanData.map((job) => (
-          <option key={job.id} value={job.nama_pekerjaan}>{job.nama_pekerjaan}</option>
-        ))}
-      </select>
-    </div>
-    <div>
-      <label className="block text-sm">No Telepon *</label>
-      <input type="text" name="no_telepon" value={formData.no_telepon} onChange={handleInputChange} placeholder="+62xxxxx" required className="w-full border px-3 py-2" />
-    </div>
-  </div>
+                  {/* ================= DATA KK ================= */}
+                  <h2 className="font-bold">DATA KK</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium">
+                        Kepala Keluarga *
+                      </label>
+                      <select
+                        name="id_kk"
+                        value={formData.id_kk}
+                        onChange={handleInputChange}
+                        required
+                        className="w-full border px-3 py-2 rounded-lg bg-white"
+                      >
+                        <option value="">Pilih KK</option>
+                        {formData.id_kk &&
+                          !kkData.some(
+                            (kk) => getKKKey(kk) === formData.id_kk,
+                          ) && (
+                            <option value={formData.id_kk}>
+                              {formData.nama_kepala_keluarga || formData.nama}
+                              {formData.alamat_tinggal
+                                ? ` - ${formData.alamat_tinggal}`
+                                : ""}
+                            </option>
+                          )}
+                        {kkData.map((kk) => {
+                          const kkKey = getKKKey(kk)
+                          return (
+                            <option key={kkKey} value={kkKey}>
+                              {kk.nama_kepala_keluarga} - {kk.alamat} (No{" "}
+                              {kk.no_rumah})
+                            </option>
+                          )
+                        })}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm">Alamat Tinggal</label>
+                      <input
+                        type="text"
+                        value={formData.alamat_tinggal}
+                        readOnly
+                        className="w-full border px-3 py-2 bg-gray-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm">RT</label>
+                      <input
+                        type="text"
+                        name="rt"
+                        value={formData.rt}
+                        readOnly
+                        className="w-full border px-3 py-2 bg-gray-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm">RW</label>
+                      <input
+                        type="text"
+                        name="rw"
+                        value={formData.rw}
+                        readOnly
+                        className="w-full border px-3 py-2 bg-gray-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm">Kelurahan</label>
+                      <input
+                        type="text"
+                        name="kelurahan"
+                        value={formData.kelurahan}
+                        readOnly
+                        className="w-full border px-3 py-2 bg-gray-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm">Kabupaten/Kota</label>
+                      <input
+                        type="text"
+                        name="kabupaten_kota"
+                        value={formData.kabupaten_kota}
+                        readOnly
+                        className="w-full border px-3 py-2 bg-gray-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm">Provinsi</label>
+                      <input
+                        type="text"
+                        name="provinsi"
+                        value={formData.provinsi}
+                        readOnly
+                        className="w-full border px-3 py-2 bg-gray-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm">Negara</label>
+                      <input
+                        type="text"
+                        name="negara"
+                        value={formData.negara}
+                        readOnly
+                        className="w-full border px-3 py-2 bg-gray-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm">No KK</label>
+                      <input
+                        type="text"
+                        name="no_kk"
+                        value={formData.no_kk}
+                        readOnly
+                        className="w-full border px-3 py-2 bg-gray-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm">Tanggal Terbit KK</label>
+                      <input
+                        type="date"
+                        name="tanggal_terbit_kk"
+                        value={formData.tanggal_terbit_kk}
+                        readOnly
+                        className="w-full border px-3 py-2 bg-gray-100"
+                      />
+                    </div>
+                  </div>
 
-  {/* ================= STATUS KEPENDUDUKAN ================= */}
-  <h2 className="font-bold">STATUS KEPENDUDUKAN</h2>
-  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-    <div>
-      <label className="block text-sm">Kewarganegaraan *</label>
-      <select name="kewarganegaraan" value={formData.kewarganegaraan} onChange={handleInputChange} className="w-full border px-3 py-2">
-        <option value="WNI">WNI</option>
-        <option value="WNA">WNA</option>
-      </select>
-    </div>
-    <div>
-      <label className="block text-sm">Status Perkawinan *</label>
-      <select name="status_perkawinan" value={formData.status_perkawinan} onChange={handleInputChange} className="w-full border px-3 py-2">
-        <option value="Belum Kawin">Belum Kawin</option>
-        <option value="Kawin">Kawin</option>
-        <option value="Janda">Janda</option>
-        <option value="Duda">Duda</option>
-      </select>
-    </div>
-    <div>
-      <label className="block text-sm">Status Kependudukan</label>
-      <input type="text" name="status_kependudukan" value={formData.status_kependudukan} readOnly className="w-full border px-3 py-2 bg-gray-100" />
-    </div>
-    {formData.status_kependudukan === "Penduduk Tetap" && (
-      <>
-        <div>
-          <label className="block text-sm">Status Hubungan dalam Keluarga *</label>
-          <select name="status_hubungan_keluarga" value={formData.status_hubungan_keluarga} onChange={handleInputChange} className="w-full border px-3 py-2">
-            <option value="">Pilih</option>
-            <option value="Suami">Suami</option>
-            <option value="Istri">Istri</option>
-            <option value="Anak">Anak</option>
-            <option value="Orang Tua">Orang Tua</option>
-            <option value="Lainnya">Lainnya</option>
-          </select>
-        </div>
-        {formData.status_hubungan_keluarga === "Lainnya" && (
-          <div>
-            <label className="block text-sm">Hubungan dengan Kepala Keluarga</label>
-            <select name="hubungan_lainnya" value={formData.hubungan_lainnya} onChange={handleInputChange} className="w-full border px-3 py-2">
-              <option value="">Pilih</option>
-              <option value="Saudara">Saudara</option>
-              <option value="Teman">Teman</option>
-              <option value="Pegawai ART">Pegawai ART</option>
-            </select>
-          </div>
-        )}
-      </>
-    )}
-    <div>
-      <label className="block text-sm">Tanggal Registrasi *</label>
-      <input type="date" name="tanggal_register" value={formData.tanggal_register} onChange={handleInputChange} required className="w-full border px-3 py-2" />
-    </div>
-  </div>
+                  {/* ================= DATA WARGA ================= */}
+                  <h2 className="font-bold">DATA WARGA</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm">Nama *</label>
+                      <input
+                        type="text"
+                        name="nama"
+                        value={formData.nama}
+                        onChange={handleInputChange}
+                        required
+                        className="w-full border px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm">Jenis Kelamin *</label>
+                      <select
+                        name="jenis_kelamin"
+                        value={formData.jenis_kelamin}
+                        onChange={handleInputChange}
+                        required
+                        className="w-full border px-3 py-2 bg-white"
+                      >
+                        <option value="Laki-laki">Laki-laki</option>
+                        <option value="Perempuan">Perempuan</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm">NIK (16 digit) *</label>
+                      <input
+                        type="text"
+                        name="nik"
+                        value={formData.nik}
+                        onChange={handleInputChange}
+                        maxLength={16}
+                        pattern="[0-9]{16}"
+                        required
+                        className="w-full border px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm">Tempat Lahir *</label>
+                      <input
+                        type="text"
+                        name="tempat_lahir"
+                        value={formData.tempat_lahir}
+                        onChange={handleInputChange}
+                        required
+                        className="w-full border px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm">Tanggal Lahir *</label>
+                      <input
+                        type="date"
+                        name="tanggal_lahir"
+                        value={formData.tanggal_lahir}
+                        onChange={handleInputChange}
+                        required
+                        className="w-full border px-3 py-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm">Agama *</label>
+                      <select
+                        name="agama"
+                        value={formData.agama}
+                        onChange={handleInputChange}
+                        required
+                        className="w-full border px-3 py-2 bg-white"
+                      >
+                        <option value="Islam">Islam</option>
+                        <option value="Kristen">Kristen</option>
+                        <option value="Katholik">Katholik</option>
+                        <option value="Hindu">Hindu</option>
+                        <option value="Budha">Budha</option>
+                        <option value="Kepercayaan">Kepercayaan</option>
+                        <option value="Lain-Lain">Lain-Lain</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm">Pekerjaan *</label>
+                      <select
+                        name="pekerjaan"
+                        value={formData.pekerjaan}
+                        onChange={handleInputChange}
+                        required
+                        className="w-full border px-3 py-2 bg-white"
+                      >
+                        <option value="">Pilih</option>
+                        {formData.pekerjaan &&
+                          !pekerjaanData.some(
+                            (job) => job.nama_pekerjaan === formData.pekerjaan,
+                          ) && (
+                            <option value={formData.pekerjaan}>
+                              {formData.pekerjaan}
+                            </option>
+                          )}
+                        {pekerjaanData.map((job) => (
+                          <option key={job.id} value={job.nama_pekerjaan}>
+                            {job.nama_pekerjaan}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm">No Telepon *</label>
+                      <input
+                        type="text"
+                        name="no_telepon"
+                        value={formData.no_telepon}
+                        onChange={handleInputChange}
+                        placeholder="+62xxxxx"
+                        required
+                        className="w-full border px-3 py-2"
+                      />
+                    </div>
+                  </div>
 
-  {/* ================= STATUS DOMISILI ================= */}
-  <h2 className="font-bold">STATUS DOMISILI</h2>
-  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-    <div>
-      <label className="block text-sm">Status Domisili *</label>
-      <select name="status_domisili" value={formData.status_domisili} onChange={handleInputChange} className="w-full border px-3 py-2">
-        <option value="Tinggal">Sesuai Alamat</option>
-        <option value="Meninggal">Meninggal</option>
-        <option value="Tinggal diluar kota/wilayah lain">Merantau</option>
-        <option value="Tinggal diluar kota/wilayah lain">pindah</option>
-      </select>
-    </div>
-    {formData.status_domisili !== "Tinggal" && (
-      <div className="md:col-span-2">
-        <label className="block text-sm">Alamat Selama Tinggal di Lokasi Lain / Keterangan Lain</label>
-        <textarea name="alamat_lain" value={formData.alamat_lain} onChange={handleInputChange} rows={3} className="w-full border px-3 py-2" />
-      </div>
-    )}
-  </div>
+                  {/* ================= STATUS KEPENDUDUKAN ================= */}
+                  <h2 className="font-bold">STATUS KEPENDUDUKAN</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm">Kewarganegaraan *</label>
+                      <select
+                        name="kewarganegaraan"
+                        value={formData.kewarganegaraan}
+                        onChange={handleInputChange}
+                        className="w-full border px-3 py-2 bg-white"
+                      >
+                        <option value="WNI">WNI</option>
+                        <option value="WNA">WNA</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm">Status Perkawinan *</label>
+                      <select
+                        name="status_perkawinan"
+                        value={formData.status_perkawinan}
+                        onChange={handleInputChange}
+                        className="w-full border px-3 py-2 bg-white"
+                      >
+                        <option value="Belum Kawin">Belum Kawin</option>
+                        <option value="Kawin">Kawin</option>
+                        <option value="Janda">Janda</option>
+                        <option value="Duda">Duda</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm">
+                        Status Kependudukan
+                      </label>
+                      <input
+                        type="text"
+                        name="status_kependudukan"
+                        value={formData.status_kependudukan}
+                        readOnly
+                        className="w-full border px-3 py-2 bg-gray-100"
+                      />
+                    </div>
+                    {formData.status_kependudukan === "Penduduk Tetap" && (
+                      <>
+                        <div>
+                          <label className="block text-sm">
+                            Status Hubungan dalam Keluarga *
+                          </label>
+                          <select
+                            name="status_hubungan_keluarga"
+                            value={formData.status_hubungan_keluarga}
+                            onChange={handleInputChange}
+                            className="w-full border px-3 py-2 bg-white"
+                          >
+                            <option value="">Pilih</option>
+                            <option value="Kepala Keluarga">
+                              Kepala Keluarga
+                            </option>
+                            <option value="Suami">Suami</option>
+                            <option value="Istri">Istri</option>
+                            <option value="Anak">Anak</option>
+                            <option value="Orang Tua">Orang Tua</option>
+                            <option value="Lainnya">Lainnya</option>
+                          </select>
+                        </div>
+                        {formData.status_hubungan_keluarga === "Lainnya" && (
+                          <div>
+                            <label className="block text-sm">
+                              Hubungan dengan Kepala Keluarga
+                            </label>
+                            <select
+                              name="hubungan_lainnya"
+                              value={formData.hubungan_lainnya}
+                              onChange={handleInputChange}
+                              className="w-full border px-3 py-2 bg-white"
+                            >
+                              <option value="">Pilih</option>
+                              <option value="Saudara">Saudara</option>
+                              <option value="Teman">Teman</option>
+                              <option value="Pegawai ART">Pegawai ART</option>
+                            </select>
+                          </div>
+                        )}
+                      </>
+                    )}
+                    <div>
+                      <label className="block text-sm">
+                        Tanggal Registrasi *
+                      </label>
+                      <input
+                        type="date"
+                        name="tanggal_register"
+                        value={formData.tanggal_register}
+                        onChange={handleInputChange}
+                        required
+                        className="w-full border px-3 py-2"
+                      />
+                    </div>
+                  </div>
 
-  <div className="flex justify-end gap-3 pt-6">
-    <button type="button" onClick={handleCancel} className="px-4 py-2 border rounded-lg">Batal</button>
-    <button type="submit" className="px-4 py-2 bg-green-600 text-white rounded-lg">Simpan</button>
-  </div>
-</form>
+                  {/* ================= STATUS DOMISILI ================= */}
+                  <h2 className="font-bold">STATUS DOMISILI</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm">Status Domisili *</label>
+                      <select
+                        name="status_domisili"
+                        value={formData.status_domisili}
+                        onChange={handleInputChange}
+                        className="w-full border px-3 py-2 bg-white"
+                      >
+                        <option value="Tinggal">Sesuai Alamat</option>
+                        <option value="Meninggal">Meninggal</option>
+                        <option value="Tinggal diluar kota/wilayah lain">
+                          Merantau
+                        </option>
+                        <option value="Pindah">Pindah</option>
+                      </select>
+                    </div>
+                    {formData.status_domisili !== "Tinggal" && (
+                      <div className="md:col-span-2">
+                        <label className="block text-sm">
+                          Alamat Selama Tinggal di Lokasi Lain / Keterangan Lain
+                        </label>
+                        <textarea
+                          name="alamat_lain"
+                          value={formData.alamat_lain}
+                          onChange={handleInputChange}
+                          rows={3}
+                          className="w-full border px-3 py-2"
+                        />
+                      </div>
+                    )}
+                  </div>
 
+                  <div className="flex justify-end gap-3 pt-6">
+                    <button
+                      type="button"
+                      onClick={handleCancel}
+                      className="px-4 py-2 border rounded-lg"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-2 bg-green-600 text-white rounded-lg"
+                    >
+                      Simpan
+                    </button>
+                  </div>
+                </form>
               </div>
             </motion.div>
           </motion.div>
@@ -1183,120 +1684,210 @@ const DataWargaPage = () => {
       </AnimatePresence>
 
       {/* Detail Modal */}
-      {/* Detail Modal */}
-<AnimatePresence>
-  {showDetailModal && selectedWarga && (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50"
-    >
-      <motion.div
-        initial={{ scale: 0.95, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        exit={{ scale: 0.95, opacity: 0 }}
-        className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] overflow-y-auto"
-      >
-        <div className="p-6">
-          <div className="flex justify-between items-center mb-6">
-            <h2 className="text-xl font-bold text-gray-900">Detail Data Warga</h2>
-            <button onClick={() => setShowDetailModal(false)} className="text-gray-400 hover:text-gray-600">
-              <X size={24} />
-            </button>
-          </div>
-
-          <div className="space-y-6 text-sm text-gray-900">
-            {/* ================= DATA KK ================= */}
-           <div>
-  <h3 className="font-bold mb-2">DATA KK</h3>
-  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-    <p><strong>Kepala Keluarga:</strong> {selectedWarga.nama_kepala_keluarga}</p>
-    <p><strong>Alamat Tinggal:</strong> {selectedWarga.alamat_tinggal}</p>
-    <p><strong>RT:</strong> {selectedWarga.rt}</p>
-    <p><strong>RW:</strong> {selectedWarga.rw}</p>
-    <p><strong>Kelurahan:</strong> {selectedWarga.kelurahan}</p>
-    <p><strong>Kabupaten/Kota:</strong> {selectedWarga.kabupaten_kota}</p>
-    <p><strong>Provinsi:</strong> {selectedWarga.provinsi}</p>
-    <p><strong>Negara:</strong> {selectedWarga.negara}</p>
-    <p><strong>No KK:</strong> {selectedWarga.no_kk}</p>
-    <p><strong>Tanggal Terbit KK:</strong> {selectedWarga.tanggal_terbit_kk}</p>
-  </div>
-</div>
-
-
-            {/* ================= DATA WARGA ================= */}
-            <div>
-              <h3 className="font-bold mb-2">DATA WARGA</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <p><strong>ID Warga:</strong> {selectedWarga.id_warga}</p>
-                <p><strong>Nama:</strong> {selectedWarga.nama}</p>
-                <p><strong>NIK:</strong> {selectedWarga.nik}</p>
-                <p><strong>Tempat Lahir:</strong> {selectedWarga.tempat_lahir}</p>
-                <p><strong>Tanggal Lahir:</strong> {selectedWarga.tanggal_lahir}</p>
-                <p><strong>Agama:</strong> {selectedWarga.agama}</p>
-                <p><strong>Pekerjaan:</strong> {selectedWarga.pekerjaan}</p>
-                <p><strong>No Telepon:</strong> {selectedWarga.no_telepon}</p>
-              </div>
-            </div>
-
-            {/* ================= STATUS KEPENDUDUKAN ================= */}
-            <div>
-              <h3 className="font-bold mb-2">STATUS KEPENDUDUKAN</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <p><strong>Kewarganegaraan:</strong> {selectedWarga.kewarganegaraan}</p>
-                <p><strong>Status Perkawinan:</strong> {selectedWarga.status_perkawinan}</p>
-                <p><strong>Status Kependudukan:</strong> {selectedWarga.status_kependudukan}</p>
-                {selectedWarga.status_kependudukan === "Penduduk Tetap" && (
-                  <>
-                    <p><strong>Status Hubungan dalam Keluarga:</strong> {selectedWarga.status_hubungan_keluarga}</p>
-                    {selectedWarga.status_hubungan_keluarga === "Lainnya" && (
-                      <p><strong>Hubungan dengan Kepala Keluarga:</strong> {selectedWarga.hubungan_lainnya}</p>
-                    )}
-                  </>
-                )}
-                <p><strong>Tanggal Registrasi:</strong> {selectedWarga.tanggal_register}</p>
-              </div>
-            </div>
-
-            {/* ================= STATUS DOMISILI ================= */}
-            <div>
-              <h3 className="font-bold mb-2">STATUS DOMISILI</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <p><strong>Status Domisili:</strong> {selectedWarga.status_domisili}</p>
-                {selectedWarga.status_domisili !== "Tinggal" && (
-                  <p className="md:col-span-2"><strong>Alamat Selama Tinggal di Lokasi Lain / Keterangan Lain:</strong> {selectedWarga.alamat_lain}</p>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-3 pt-6">
-            <button
-              onClick={() => setShowDetailModal(false)}
-              className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
+      <AnimatePresence>
+        {showDetailModal && selectedWarga && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50"
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] overflow-y-auto"
             >
-              Tutup
-            </button>
-            <button
-              onClick={() => {
-                // Cetak detail
-                const printWindow = window.open("", "_blank")
-                printWindow.document.write(`<pre>${JSON.stringify(selectedWarga, null, 2)}</pre>`)
-                printWindow.document.close()
-                printWindow.print()
-              }}
-              className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
-            >
-              Cetak Data
-            </button>
-          </div>
-        </div>
-      </motion.div>
-    </motion.div>
-  )}
-</AnimatePresence>
+              <div className="p-6">
+                <div className="flex justify-between items-center mb-6">
+                  <h2 className="text-xl font-bold text-gray-900">
+                    Detail Data Warga
+                  </h2>
+                  <button
+                    onClick={() => setShowDetailModal(false)}
+                    className="text-gray-400 hover:text-gray-600"
+                  >
+                    <X size={24} />
+                  </button>
+                </div>
 
+                <div className="space-y-6 text-sm text-gray-900">
+                  {/* ================= DATA KK ================= */}
+                  <div>
+                    <h3 className="font-bold mb-2">DATA KK</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <p>
+                        <strong>Kepala Keluarga:</strong>{" "}
+                        {selectedWarga.nama_kepala_keluarga || "-"}
+                      </p>
+                      <p>
+                        <strong>Alamat Tinggal:</strong>{" "}
+                        {selectedWarga.alamat_tinggal || "-"}
+                      </p>
+                      <p>
+                        <strong>RT:</strong> {selectedWarga.rt || "-"}
+                      </p>
+                      <p>
+                        <strong>RW:</strong> {selectedWarga.rw || "-"}
+                      </p>
+                      <p>
+                        <strong>Kelurahan:</strong>{" "}
+                        {selectedWarga.kelurahan || "-"}
+                      </p>
+                      <p>
+                        <strong>Kabupaten/Kota:</strong>{" "}
+                        {selectedWarga.kabupaten_kota || "-"}
+                      </p>
+                      <p>
+                        <strong>Provinsi:</strong>{" "}
+                        {selectedWarga.provinsi || "-"}
+                      </p>
+                      <p>
+                        <strong>Negara:</strong> {selectedWarga.negara || "-"}
+                      </p>
+                      <p>
+                        <strong>No KK:</strong> {selectedWarga.no_kk || "-"}
+                      </p>
+                      <p>
+                        <strong>Tanggal Terbit KK:</strong>{" "}
+                        {selectedWarga.tanggal_terbit_kk || "-"}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* ================= DATA WARGA ================= */}
+                  <div>
+                    <h3 className="font-bold mb-2">DATA WARGA</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <p>
+                        <strong>ID Warga:</strong>{" "}
+                        {selectedWarga.id_warga || "-"}
+                      </p>
+                      <p>
+                        <strong>Nama:</strong> {selectedWarga.nama || "-"}
+                      </p>
+                      <p>
+                        <strong>Jenis Kelamin:</strong>{" "}
+                        {selectedWarga.jenis_kelamin || "-"}
+                      </p>
+                      <p>
+                        <strong>NIK:</strong> {selectedWarga.nik || "-"}
+                      </p>
+                      <p>
+                        <strong>Tempat Lahir:</strong>{" "}
+                        {selectedWarga.tempat_lahir || "-"}
+                      </p>
+                      <p>
+                        <strong>Tanggal Lahir:</strong>{" "}
+                        {selectedWarga.tanggal_lahir || "-"}
+                      </p>
+                      <p>
+                        <strong>Agama:</strong> {selectedWarga.agama || "-"}
+                      </p>
+                      <p>
+                        <strong>Pekerjaan:</strong>{" "}
+                        {selectedWarga.pekerjaan || "-"}
+                      </p>
+                      <p>
+                        <strong>No Telepon:</strong>{" "}
+                        {selectedWarga.no_telepon || "-"}
+                      </p>
+                      {selectedWarga.username && (
+                        <p>
+                          <strong>Username:</strong> {selectedWarga.username}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* ================= STATUS KEPENDUDUKAN ================= */}
+                  <div>
+                    <h3 className="font-bold mb-2">STATUS KEPENDUDUKAN</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <p>
+                        <strong>Kewarganegaraan:</strong>{" "}
+                        {selectedWarga.kewarganegaraan || "-"}
+                      </p>
+                      <p>
+                        <strong>Status Perkawinan:</strong>{" "}
+                        {selectedWarga.status_perkawinan || "-"}
+                      </p>
+                      <p>
+                        <strong>Status Kependudukan:</strong>{" "}
+                        {selectedWarga.status_kependudukan || "-"}
+                      </p>
+                      {selectedWarga.status_kependudukan ===
+                        "Penduduk Tetap" && (
+                        <>
+                          <p>
+                            <strong>Status Hubungan dalam Keluarga:</strong>{" "}
+                            {selectedWarga.status_hubungan_keluarga || "-"}
+                          </p>
+                          {selectedWarga.status_hubungan_keluarga ===
+                            "Lainnya" && (
+                            <p>
+                              <strong>
+                                Hubungan dengan Kepala Keluarga:
+                              </strong>{" "}
+                              {selectedWarga.hubungan_lainnya || "-"}
+                            </p>
+                          )}
+                        </>
+                      )}
+                      <p>
+                        <strong>Tanggal Registrasi:</strong>{" "}
+                        {selectedWarga.tanggal_register || "-"}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* ================= STATUS DOMISILI ================= */}
+                  <div>
+                    <h3 className="font-bold mb-2">STATUS DOMISILI</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <p>
+                        <strong>Status Domisili:</strong>{" "}
+                        {selectedWarga.status_domisili || "-"}
+                      </p>
+                      {selectedWarga.status_domisili !== "Tinggal" && (
+                        <p className="md:col-span-2">
+                          <strong>
+                            Alamat Selama Tinggal di Lokasi Lain / Keterangan
+                            Lain:
+                          </strong>{" "}
+                          {selectedWarga.alamat_lain || "-"}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-3 pt-6">
+                  <button
+                    onClick={() => setShowDetailModal(false)}
+                    className="px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700"
+                  >
+                    Tutup
+                  </button>
+                  <button
+                    onClick={() => {
+                      const printWindow = window.open("", "_blank")
+                      printWindow.document.write(
+                        `<pre>${JSON.stringify(selectedWarga, null, 2)}</pre>`,
+                      )
+                      printWindow.document.close()
+                      printWindow.print()
+                    }}
+                    className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700"
+                  >
+                    Cetak Data
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }

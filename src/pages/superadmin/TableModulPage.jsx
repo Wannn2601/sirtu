@@ -132,6 +132,7 @@ const TableModulPage = () => {
   const [formData, setFormData] = useState({
     parent: "none",
     no_urut: "",
+    id_menu: "",
     nama_modul: "",
     url: "",
     icon: null,
@@ -247,86 +248,86 @@ const TableModulPage = () => {
   }, [refreshModulesFromFirebase]);
 
   const upsertCollectionItems = async (collectionName, items, matchFn) => {
-  if (!Array.isArray(items) || items.length === 0) return 0;
+    if (!Array.isArray(items) || items.length === 0) return 0;
 
-  let existing = [];
-  if (typeof firestoreService.getAll === "function") {
-    try {
-      existing = (await firestoreService.getAll(collectionName)) || [];
-    } catch (_) {
-      existing = [];
+    let existing = [];
+    if (typeof firestoreService.getAll === "function") {
+      try {
+        existing = (await firestoreService.getAll(collectionName)) || [];
+      } catch (_) {
+        existing = [];
+      }
     }
-  }
 
-  const now = new Date();
-  const todayStr = now.toISOString().split("T")[0];
-  let processed = 0;
+    const now = new Date();
+    const todayStr = now.toISOString().split("T")[0];
+    let processed = 0;
 
-  for (const item of items) {
-    try {
-      const matchedDoc = existing.find((doc) => matchFn(doc, item));
-      const basePayload =
-        collectionName === "kkData"
-          ? {
-              tanggal_terbit: item.tanggal_terbit || "",
-              tanggal_daftar_kk: item.tanggal_daftar_kk || todayStr,
-              tanggal_pindah: item.tanggal_pindah || null,
-              file_gambar: item.file_gambar || null,
-              file_surat_kontrak: item.file_surat_kontrak || null,
-              kecamatan: item.kecamatan || "",
-              provinsi: item.provinsi || "",
-              negara: item.negara || "",
-              ...item,
-              updatedAt: now,
-            }
-          : {
-              ...item,
-              updatedAt: now,
-            };
+    for (const item of items) {
+      try {
+        const matchedDoc = existing.find((doc) => matchFn(doc, item));
+        const basePayload =
+          collectionName === "kkData"
+            ? {
+                tanggal_terbit: item.tanggal_terbit || "",
+                tanggal_daftar_kk: item.tanggal_daftar_kk || todayStr,
+                tanggal_pindah: item.tanggal_pindah || null,
+                file_gambar: item.file_gambar || null,
+                file_surat_kontrak: item.file_surat_kontrak || null,
+                kecamatan: item.kecamatan || "",
+                provinsi: item.provinsi || "",
+                negara: item.negara || "",
+                ...item,
+                updatedAt: now,
+              }
+            : {
+                ...item,
+                updatedAt: now,
+              };
 
-      const docId =
-        matchedDoc && matchedDoc.id !== undefined && matchedDoc.id !== null
-          ? String(matchedDoc.id).trim()
-          : "";
+        const docId =
+          matchedDoc && matchedDoc.id !== undefined && matchedDoc.id !== null
+            ? String(matchedDoc.id).trim()
+            : "";
 
-      if (docId) {
+        if (docId) {
+          if (
+            collectionName === "modules" &&
+            typeof firestoreService.updateModule === "function"
+          ) {
+            await firestoreService.updateModule(docId, basePayload);
+          } else if (typeof firestoreService.update === "function") {
+            await firestoreService.update(collectionName, docId, basePayload);
+          }
+          processed += 1;
+          continue;
+        }
+
+        const createPayload = {
+          ...basePayload,
+          createdAt: now,
+        };
+
         if (
           collectionName === "modules" &&
-          typeof firestoreService.updateModule === "function"
+          typeof firestoreService.addModule === "function"
         ) {
-          await firestoreService.updateModule(docId, basePayload);
-        } else if (typeof firestoreService.update === "function") {
-          await firestoreService.update(collectionName, docId, basePayload);
+          await firestoreService.addModule(createPayload);
+        } else {
+          await firestoreService.add(collectionName, createPayload);
         }
         processed += 1;
-        continue;
+      } catch (itemError) {
+        console.warn(
+          `Skip/retry item on ${collectionName}:`,
+          item,
+          itemError?.message || itemError
+        );
       }
-
-      const createPayload = {
-        ...basePayload,
-        createdAt: now,
-      };
-
-      if (
-        collectionName === "modules" &&
-        typeof firestoreService.addModule === "function"
-      ) {
-        await firestoreService.addModule(createPayload);
-      } else {
-        await firestoreService.add(collectionName, createPayload);
-      }
-      processed += 1;
-    } catch (itemError) {
-      console.warn(
-        `Skip/retry item on ${collectionName}:`,
-        item,
-        itemError?.message || itemError
-      );
     }
-  }
 
-  return processed;
-};
+    return processed;
+  };
 
   const handleForceRestoreFullDataset = async () => {
     const result = await Swal.fire({
@@ -598,6 +599,7 @@ const TableModulPage = () => {
     setFormData({
       parent: "none",
       no_urut: "",
+      id_menu: "",
       nama_modul: "",
       url: "",
       icon: null,
@@ -616,6 +618,7 @@ const TableModulPage = () => {
     setFormData({
       parent: module.id_parent || "none",
       no_urut: module.no_urut || "",
+      id_menu: module.id_menu || "",
       nama_modul: module.nama_modul,
       url: module.url,
       icon: module.icon,
@@ -675,6 +678,7 @@ const TableModulPage = () => {
     }
 
     try {
+      const trimmedIdMenu = String(formData.id_menu || "").trim();
       const moduleData = {
         id_parent: formData.parent === "none" ? null : formData.parent,
         nama_modul: formData.nama_modul,
@@ -685,9 +689,13 @@ const TableModulPage = () => {
             : formData.icon || "Archive",
         status: formData.status,
         no_urut: formData.no_urut || "",
+        ...(trimmedIdMenu ? { id_menu: trimmedIdMenu } : {}),
       };
 
       if (editingModule) {
+        const oldIdMenu = String(editingModule.id_menu || "").trim();
+        const oldUrl = String(editingModule.url || "").trim();
+
         if (editingModule.id_parent !== moduleData.id_parent) {
           if (moduleData.id_parent) {
             const newParent = modules.find(
@@ -744,9 +752,45 @@ const TableModulPage = () => {
           }
         }
 
+        const newIdMenu = String(moduleData.id_menu || oldIdMenu).trim();
+        moduleData.id_menu = newIdMenu;
+
         await firestoreService.updateModule(editingModule.id, moduleData);
+
+        // Jika id_menu parent berubah, update semua sub menu yang id_parent-nya mengarah ke oldIdMenu
+        if (oldIdMenu && newIdMenu && newIdMenu !== oldIdMenu) {
+          const newParentPrefix = newIdMenu.split(".")[0];
+          const newUrlBase = String(moduleData.url || "").replace(/\/+$/, "");
+          const oldUrlBase = oldUrl.replace(/\/+$/, "");
+
+          const childModulesToUpdate = modules.filter(
+            (m) =>
+              m.id !== editingModule.id &&
+              String(m.id_parent || "").trim() === oldIdMenu
+          );
+
+          for (let i = 0; i < childModulesToUpdate.length; i++) {
+            const child = childModulesToUpdate[i];
+            const childParts = String(child.id_menu || "").split(".");
+            const parsedSubNum =
+              childParts.length > 1 ? Number.parseInt(childParts[1], 10) : NaN;
+            const subNum = !isNaN(parsedSubNum) && parsedSubNum > 0 ? parsedSubNum : i + 1;
+            const updatedChildIdMenu = `${newParentPrefix}.${String(subNum).padStart(2, "0")}`;
+
+            let updatedChildUrl = child.url || "";
+            if (oldUrlBase && updatedChildUrl.startsWith(oldUrlBase + "/")) {
+              updatedChildUrl = newUrlBase + updatedChildUrl.slice(oldUrlBase.length);
+            }
+
+            await firestoreService.updateModule(child.id, {
+              id_parent: newIdMenu,
+              id_menu: updatedChildIdMenu,
+              url: updatedChildUrl,
+            });
+          }
+        }
       } else {
-        moduleData.id_menu = generateModuleId();
+        moduleData.id_menu = moduleData.id_menu || generateModuleId();
         await firestoreService.addModule(moduleData);
       }
 
@@ -1108,6 +1152,22 @@ const TableModulPage = () => {
                         type="number"
                         name="no_urut"
                         value={formData.no_urut}
+                        onChange={handleInputChange}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                        required
+                      />
+                    </div>
+                  )}
+
+                  {editingModule && (
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        ID Menu
+                      </label>
+                      <input
+                        type="text"
+                        name="id_menu"
+                        value={formData.id_menu}
                         onChange={handleInputChange}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
                         required
