@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
-import { Search } from "lucide-react";
+import { useState, useMemo, useEffect, useRef } from "react";
+import { Search, BellRing, Send, X } from "lucide-react";
 import Swal from "sweetalert2";
 import { firestoreService } from "../../services/firebase";
 import { useBendaharaLock } from "../../hooks/use-bendahara-lock";
@@ -23,22 +23,32 @@ const formatAlamatWarga = (warga) => {
   return parts.join(" ") || "-";
 };
 
+const formatIndonesianList = (items) => {
+  if (!Array.isArray(items) || items.length === 0) return "";
+  if (items.length === 1) return items[0];
+  if (items.length === 2) return `${items[0]} dan ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, dan ${items[items.length - 1]}`;
+};
+
 const IURKuPage = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const [selectedPayments, setSelectedPayments] = useState(new Set());
+  const [selectedWargaIds, setSelectedWargaIds] = useState([]);
   const [wargaData, setWargaData] = useState([]);
   const [iurPaymentsData, setIurPaymentsData] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [sendingReminder, setSendingReminder] = useState(false);
   const [user, setUser] = useState({ nama: "Admin", level_user: "superadmin" });
   const [iurRates, setIurRates] = useState([]);
   const [rewardData, setRewardData] = useState([]);
   const [keringananData, setKeringananData] = useState([]);
+  const autoReminderRanRef = useRef(false);
   useBendaharaLock();
 
-  const FONNTE_TOKEN = "LJTNJ3gWQKY8k9E8ZiLB";
+  const FONNTE_TOKEN = "qE2iTRKUyAHmGX5erufA";
 
   const months = [
     "januari",
@@ -85,47 +95,15 @@ const IURKuPage = () => {
     desember: "des",
   };
 
-  const loadAllData = async () => {
-    try {
-      setLoading(true);
-      const [kkData, iurPayments, rewards, keringanan, rates] =
-        await Promise.all([
-          firestoreService.getAll("kkData"),
-          firestoreService.getAll("iurPayments"),
-          firestoreService.getAll("rewardSadarIW"),
-          firestoreService.getAll("keringananIUR"),
-          firestoreService.getAll("iurRates"),
-        ]);
-
-      if (!iurPayments || iurPayments.length === 0) {
-        await createIurRecordsFromCitizens(kkData);
-      }
-
-      setWargaData(
-        (kkData || []).map((w) => ({
-          ...w,
-          id: w.id || w.id_warga || w.docId || w.uid,
-        }))
-      );
-
-      setIurPaymentsData(iurPayments || []);
-      setRewardData(rewards || []);
-      setKeringananData(keringanan || []);
-      setIurRates(rates || []);
-    } catch (error) {
-      console.error("[v0] Error loading all data:", error);
-      Swal.fire("Error", "Gagal memuat data", "error");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const getNominalForMonth = (
+  const getNominalForMonthWithContext = (
     wargaId,
     month,
     year,
     pembukuan = "RT",
-    mode = "display"
+    mode = "display",
+    citizens = wargaData,
+    rates = iurRates,
+    keringananList = keringananData
   ) => {
     const monthLower = month.toLowerCase();
     const monthIndex = months.indexOf(monthLower) + 1;
@@ -141,7 +119,7 @@ const IURKuPage = () => {
     const monthKey = `${String(monthIndex).padStart(2, "0")}-${year}`;
     const monthKeyComparable = toComparable(monthKey);
 
-    const applicableRates = iurRates
+    const applicableRates = (rates || [])
       .map((r) => ({
         ...r,
         comp: toComparable(r.bulan_berlaku.padStart(7, "0")),
@@ -152,7 +130,7 @@ const IURKuPage = () => {
     const latestRate = applicableRates[0];
     const baseAmount = latestRate ? Number(latestRate.besaran_iuran) : 0;
 
-    const currentWarga = wargaData.find((w) => w.id === wargaId);
+    const currentWarga = (citizens || []).find((w) => w.id === wargaId);
     const paymentsByYear = currentWarga
       ? currentWarga[`payments_${year}`] || {}
       : {};
@@ -185,10 +163,10 @@ const IURKuPage = () => {
       type = "reward";
     }
 
-    const keringanan = keringananData.find((k) => {
+    const keringanan = (keringananList || []).find((k) => {
       if ((k.pembukuan || "").toUpperCase() !== pembukuan.toUpperCase())
         return false;
-      const warga = wargaData.find((w) => w.id === wargaId);
+      const warga = (citizens || []).find((w) => w.id === wargaId);
       const namaKK = warga?.nama_kepala_keluarga || warga?.nama;
 
       if (
@@ -243,6 +221,299 @@ const IURKuPage = () => {
       isPenghapusan: type === "penghapusan",
       isKeringanan: type === "keringanan",
     };
+  };
+
+  const getNominalForMonth = (
+    wargaId,
+    month,
+    year,
+    pembukuan = "RT",
+    mode = "display"
+  ) => {
+    return getNominalForMonthWithContext(
+      wargaId,
+      month,
+      year,
+      pembukuan,
+      mode,
+      wargaData,
+      iurRates,
+      keringananData
+    );
+  };
+
+  // Hitung tunggakan bulan-bulan sebelumnya + tagihan bulan yang akan jatuh tempo (tgl 1)
+  const buildReminderSummaryForWarga = (
+    warga,
+    citizens = wargaData,
+    rates = iurRates,
+    keringananList = keringananData,
+    refDate = new Date()
+  ) => {
+    const pembukuan = warga?.pembukuan || "RT";
+    const year = refDate.getFullYear();
+    const currentMonthIdx = refDate.getMonth(); // 0 = Jan ... 11 = Des
+
+    // Bulan berikutnya yang akan jatuh tempo tanggal 1
+    const nextMonthDate = new Date(year, currentMonthIdx + 1, 1);
+    const nextMonthIdx = nextMonthDate.getMonth();
+    const nextYear = nextMonthDate.getFullYear();
+    const nextMonthName = months[nextMonthIdx];
+    const nextShortYear = String(nextYear).slice(-2);
+    const nextMonthLabel = `${nextMonthName}'${nextShortYear}`;
+
+    const nextNominal = getNominalForMonthWithContext(
+      warga.id,
+      nextMonthName,
+      nextYear,
+      pembukuan,
+      "payment",
+      citizens,
+      rates,
+      keringananList
+    );
+
+    const isNextExempt =
+      nextNominal.isReward ||
+      nextNominal.isPembebasan ||
+      nextNominal.isPenghapusan;
+    const nextAmount = isNextExempt
+      ? 0
+      : nextNominal.amount > 0
+      ? nextNominal.amount
+      : nextNominal.originalAmount || 0;
+
+    // Kumpulkan bulan yang belum dibayar pada tahun berjalan sampai bulan saat ini
+    const unpaidItems = [];
+    let unpaidTotal = 0;
+
+    for (let mIdx = 0; mIdx <= currentMonthIdx; mIdx++) {
+      const mName = months[mIdx];
+      const paymentsByYear = warga[`payments_${year}`] || {};
+      const existing = paymentsByYear[mName] || {};
+
+      const isPaid = existing.status === "lunas";
+      const isExempt =
+        existing.isReward ||
+        existing.isPembebasan ||
+        existing.isPenghapusan;
+
+      if (!isPaid && !isExempt) {
+        const nom = getNominalForMonthWithContext(
+          warga.id,
+          mName,
+          year,
+          pembukuan,
+          "payment",
+          citizens,
+          rates,
+          keringananList
+        );
+        const tagihanBulan =
+          nom.isReward || nom.isPembebasan || nom.isPenghapusan
+            ? 0
+            : nom.amount > 0
+            ? nom.amount
+            : nom.originalAmount || 0;
+
+        if (tagihanBulan > 0) {
+          const shortYr = String(year).slice(-2);
+          unpaidItems.push({
+            label: `${mName}'${shortYr}`,
+            amount: tagihanBulan,
+          });
+          unpaidTotal += tagihanBulan;
+        }
+      }
+    }
+
+    const grandTotal = nextAmount + unpaidTotal;
+    const unpaidLabelsFormatted = formatIndonesianList(
+      unpaidItems.map((u) => u.label)
+    );
+
+    const hasNextBill = nextAmount > 0;
+    const hasUnpaidHistory = unpaidItems.length > 0;
+
+    let message = "";
+    if (hasNextBill && hasUnpaidHistory) {
+      message = `jangan lupa membayar iuran warga bulan ${nextMonthLabel} sebesar Rp. ${nextAmount.toLocaleString(
+        "id-ID"
+      )}. dan anda masih perlu membayar iuran bulan ${unpaidLabelsFormatted}, total pembayaran iuran sebersar Rp. ${grandTotal.toLocaleString(
+        "id-ID"
+      )}`;
+    } else if (hasNextBill) {
+      message = `jangan lupa membayar iuran warga bulan ${nextMonthLabel} sebesar Rp. ${nextAmount.toLocaleString(
+        "id-ID"
+      )}, total pembayaran iuran sebersar Rp. ${grandTotal.toLocaleString(
+        "id-ID"
+      )}`;
+    } else if (hasUnpaidHistory) {
+      message = `anda masih perlu membayar iuran bulan ${unpaidLabelsFormatted}, total pembayaran iuran sebersar Rp. ${grandTotal.toLocaleString(
+        "id-ID"
+      )}`;
+    }
+
+    return {
+      hasAnyBill: grandTotal > 0,
+      nextMonthLabel,
+      nextAmount,
+      unpaidItems,
+      unpaidTotal,
+      grandTotal,
+      message,
+    };
+  };
+
+  // Cek apakah hari ini < 3 hari sebelum tanggal 1 bulan berikutnya (misal tgl 29, 30, 31)
+  const isWithinThreeDaysBeforeFirst = (refDate = new Date()) => {
+    const year = refDate.getFullYear();
+    const month = refDate.getMonth();
+    const nextFirst = new Date(year, month + 1, 1);
+    const startOfToday = new Date(
+      year,
+      month,
+      refDate.getDate(),
+      0,
+      0,
+      0,
+      0
+    );
+    const diffDays = Math.round(
+      (nextFirst.getTime() - startOfToday.getTime()) / (1000 * 60 * 60 * 24)
+    );
+    return diffDays > 0 && diffDays < 3;
+  };
+
+  const sendWhatsAppNotification = async (targetPhone, messageContent) => {
+    if (!targetPhone) {
+      return false;
+    }
+
+    let formattedPhone = targetPhone.toString().replace(/\D/g, "");
+    if (formattedPhone.startsWith("0")) {
+      formattedPhone = "62" + formattedPhone.slice(1);
+    }
+
+    try {
+      const response = await fetch("https://api.fonnte.com/send", {
+        method: "POST",
+        headers: {
+          Authorization: FONNTE_TOKEN,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          target: formattedPhone,
+          message: messageContent,
+        }),
+      });
+
+      const resData = await response.json();
+      return Boolean(resData.status);
+    } catch (err) {
+      console.error("❌ Error koneksi ke Fonnte API:", err);
+      return false;
+    }
+  };
+
+  const runAutomaticDueReminders = async (
+    citizens,
+    rates,
+    keringananList
+  ) => {
+    const now = new Date();
+    if (!isWithinThreeDaysBeforeFirst(now)) return;
+
+    const todayKey = `${now.getFullYear()}-${String(
+      now.getMonth() + 1
+    ).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+    const existingLogs = await firestoreService
+      .getAll("waReminders")
+      .catch(() => []);
+    const sentTodaySet = new Set(
+      (existingLogs || [])
+        .filter((log) => log.tanggal_kirim === todayKey)
+        .map((log) => String(log.warga_id))
+    );
+
+    for (const warga of citizens || []) {
+      if (!warga?.id || sentTodaySet.has(String(warga.id))) continue;
+
+      const targetPhone =
+        warga?.no_hp || warga?.whatsapp || warga?.telepon || warga?.no_telepon;
+      if (!targetPhone) continue;
+
+      const summary = buildReminderSummaryForWarga(
+        warga,
+        citizens,
+        rates,
+        keringananList,
+        now
+      );
+
+      if (!summary.hasAnyBill || !summary.message) continue;
+
+      const sent = await sendWhatsAppNotification(targetPhone, summary.message);
+
+      await firestoreService.add("waReminders", {
+        warga_id: warga.id,
+        nama_kk: warga.nama_kepala_keluarga || warga.nama || "Warga",
+        no_hp: targetPhone,
+        mode: "otomatis",
+        bulan_depan: summary.nextMonthLabel,
+        nominal_bulan_depan: summary.nextAmount,
+        tunggakan_bulan: summary.unpaidItems.map((u) => u.label),
+        total_tagihan: summary.grandTotal,
+        pesan: summary.message,
+        status_wa: sent ? "terkirim" : "gagal",
+        tanggal_kirim: todayKey,
+        createdAt: new Date(),
+      });
+    }
+  };
+
+  const loadAllData = async () => {
+    try {
+      setLoading(true);
+      const [kkData, iurPayments, rewards, keringanan, rates] =
+        await Promise.all([
+          firestoreService.getAll("kkData"),
+          firestoreService.getAll("iurPayments"),
+          firestoreService.getAll("rewardSadarIW"),
+          firestoreService.getAll("keringananIUR"),
+          firestoreService.getAll("iurRates"),
+        ]);
+
+      if (!iurPayments || iurPayments.length === 0) {
+        await createIurRecordsFromCitizens(kkData);
+      }
+
+      const normalizedCitizens = (kkData || []).map((w) => ({
+        ...w,
+        id: w.id || w.id_warga || w.docId || w.uid,
+      }));
+
+      setWargaData(normalizedCitizens);
+      setIurPaymentsData(iurPayments || []);
+      setRewardData(rewards || []);
+      setKeringananData(keringanan || []);
+      setIurRates(rates || []);
+
+      if (!autoReminderRanRef.current) {
+        autoReminderRanRef.current = true;
+        await runAutomaticDueReminders(
+          normalizedCitizens,
+          rates || [],
+          keringanan || []
+        );
+      }
+    } catch (error) {
+      console.error("[v0] Error loading all data:", error);
+      Swal.fire("Error", "Gagal memuat data", "error");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const recalculateAndSaveWargaYear = async (
@@ -563,6 +834,12 @@ const IURKuPage = () => {
         return {
           id: warga.id,
           nama_kk: warga.nama_kepala_keluarga || warga.nama,
+          no_hp:
+            warga.no_hp ||
+            warga.whatsapp ||
+            warga.telepon ||
+            warga.no_telepon ||
+            "",
           alamat: formattedAlamat,
           blok_hunian: warga.blok_hunian || "",
           no_rumah: warga.no_rumah || warga.nomor_rumah || "",
@@ -618,6 +895,239 @@ const IURKuPage = () => {
     window.scrollTo(0, 0);
     loadAllData();
   }, []);
+
+  const handleToggleWargaSelect = (wargaId) => {
+    setSelectedWargaIds((prev) =>
+      prev.includes(wargaId)
+        ? prev.filter((id) => id !== wargaId)
+        : [...prev, wargaId]
+    );
+  };
+
+  const isAllPageWargaSelected =
+    paginatedData.length > 0 &&
+    paginatedData.every((row) => selectedWargaIds.includes(row.id));
+
+  const handleToggleSelectAllPageWarga = () => {
+    const pageIds = paginatedData.map((r) => r.id);
+    if (isAllPageWargaSelected) {
+      const pageSet = new Set(pageIds);
+      setSelectedWargaIds((prev) => prev.filter((id) => !pageSet.has(id)));
+    } else {
+      setSelectedWargaIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+    }
+  };
+
+  const executeSendReminders = async (targetCitizens, modeLabel) => {
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(
+      now.getMonth() + 1
+    ).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+    let sentCount = 0;
+    let skippedNoBill = 0;
+    let skippedNoPhone = 0;
+    let failedCount = 0;
+
+    setSendingReminder(true);
+    try {
+      for (const warga of targetCitizens) {
+        const phone =
+          warga?.no_hp || warga?.whatsapp || warga?.telepon || warga?.no_telepon;
+        if (!phone) {
+          skippedNoPhone += 1;
+          continue;
+        }
+
+        const summary = buildReminderSummaryForWarga(
+          warga,
+          wargaData,
+          iurRates,
+          keringananData,
+          now
+        );
+
+        if (!summary.hasAnyBill || !summary.message) {
+          skippedNoBill += 1;
+          continue;
+        }
+
+        const ok = await sendWhatsAppNotification(phone, summary.message);
+        if (ok) {
+          sentCount += 1;
+        } else {
+          failedCount += 1;
+        }
+
+        await firestoreService.add("waReminders", {
+          warga_id: warga.id,
+          nama_kk: warga.nama_kepala_keluarga || warga.nama || "Warga",
+          no_hp: phone,
+          mode: modeLabel,
+          bulan_depan: summary.nextMonthLabel,
+          nominal_bulan_depan: summary.nextAmount,
+          tunggakan_bulan: summary.unpaidItems.map((u) => u.label),
+          total_tagihan: summary.grandTotal,
+          pesan: summary.message,
+          status_wa: ok ? "terkirim" : "gagal",
+          tanggal_kirim: todayKey,
+          createdAt: new Date(),
+        });
+      }
+
+      Swal.fire({
+        icon: sentCount > 0 ? "success" : "info",
+        title: "Pengiriman WA Pengingat Selesai",
+        html: `
+          <div style="text-align:left;font-size:14px;line-height:1.6;">
+            <p><strong>Terkirim:</strong> ${sentCount} warga</p>
+            <p><strong>Gagal:</strong> ${failedCount} warga</p>
+            <p><strong>Tidak ada tagihan/tunggakan:</strong> ${skippedNoBill} warga</p>
+            <p><strong>No. WA kosong:</strong> ${skippedNoPhone} warga</p>
+          </div>
+        `,
+      });
+    } catch (err) {
+      console.error("Error sending reminders:", err);
+      Swal.fire("Error", "Gagal mengirimkan WA pengingat.", "error");
+    } finally {
+      setSendingReminder(false);
+    }
+  };
+
+  const handleSendReminderAllWarga = async () => {
+    const candidates = wargaData.filter((w) => {
+      const sum = buildReminderSummaryForWarga(
+        w,
+        wargaData,
+        iurRates,
+        keringananData,
+        new Date()
+      );
+      return sum.hasAnyBill;
+    });
+
+    if (candidates.length === 0) {
+      Swal.fire(
+        "Info",
+        "Tidak ada warga yang memiliki tagihan atau tunggakan iuran untuk diingatkan.",
+        "info"
+      );
+      return;
+    }
+
+    const confirm = await Swal.fire({
+      title: "Kirim WA Pengingat ke Semua Warga?",
+      text: `Pesan pengingat akan dikirimkan ke ${candidates.length} warga yang memiliki tagihan/tunggakan iuran.`,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Ya, Kirim Semua",
+      cancelButtonText: "Batal",
+      confirmButtonColor: "#2563eb",
+      cancelButtonColor: "#6b7280",
+    });
+
+    if (confirm.isConfirmed) {
+      await executeSendReminders(candidates, "manual_semua");
+    }
+  };
+
+  const handleSendReminderSelectedWarga = async () => {
+    if (selectedWargaIds.length === 0) return;
+
+    const selectedSet = new Set(selectedWargaIds);
+    const chosenCitizens = wargaData.filter((w) => selectedSet.has(w.id));
+
+    if (chosenCitizens.length === 1) {
+      const warga = chosenCitizens[0];
+      const namaWarga = warga.nama_kepala_keluarga || warga.nama || "Warga";
+      const phone =
+        warga?.no_hp || warga?.whatsapp || warga?.telepon || warga?.no_telepon;
+      const summary = buildReminderSummaryForWarga(
+        warga,
+        wargaData,
+        iurRates,
+        keringananData,
+        new Date()
+      );
+
+      if (!summary.hasAnyBill || !summary.message) {
+        Swal.fire(
+          "Info",
+          `${namaWarga} tidak memiliki tagihan atau tunggakan iuran.`,
+          "info"
+        );
+        return;
+      }
+
+      const confirm = await Swal.fire({
+        title: "Kirim WA Pengingat Individu",
+        html: `
+          <div style="text-align:left;font-size:13px;">
+            <p style="margin-bottom:8px;"><strong>Tujuan:</strong> ${namaWarga} (${
+          phone || "No. WA kosong"
+        })</p>
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;white-space:pre-line;">${
+              summary.message
+            }</div>
+          </div>
+        `,
+        icon: "question",
+        showCancelButton: true,
+        confirmButtonText: "Kirim WA",
+        cancelButtonText: "Batal",
+        confirmButtonColor: "#2563eb",
+        cancelButtonColor: "#6b7280",
+      });
+
+      if (confirm.isConfirmed) {
+        await executeSendReminders(chosenCitizens, "manual_individu");
+        setSelectedWargaIds([]);
+      }
+      return;
+    }
+
+    const withBills = chosenCitizens.filter(
+      (w) =>
+        buildReminderSummaryForWarga(
+          w,
+          wargaData,
+          iurRates,
+          keringananData,
+          new Date()
+        ).hasAnyBill
+    );
+
+    const confirm = await Swal.fire({
+      title: `Kirim WA Pengingat ke ${chosenCitizens.length} Warga Terpilih`,
+      html: `
+        <div style="text-align:left;font-size:13px;">
+          <p style="margin-bottom:8px;">Warga dipilih: <strong>${chosenCitizens.length}</strong> (memiliki tagihan/tunggakan: <strong>${withBills.length}</strong>)</p>
+          <ul style="max-height:140px;overflow-y:auto;padding-left:18px;margin:0;">
+            ${chosenCitizens
+              .map(
+                (w) =>
+                  `<li>${w.nama_kepala_keluarga || w.nama || "-"} (${
+                    w.no_hp || w.whatsapp || "No. WA kosong"
+                  })</li>`
+              )
+              .join("")}
+          </ul>
+        </div>
+      `,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Kirim WA Terpilih",
+      cancelButtonText: "Batal",
+      confirmButtonColor: "#2563eb",
+      cancelButtonColor: "#6b7280",
+    });
+
+    if (confirm.isConfirmed) {
+      await executeSendReminders(chosenCitizens, "manual_beberapa");
+      setSelectedWargaIds([]);
+    }
+  };
 
   const handleCheckboxChange = (rowId, month, isChecked) => {
     const paymentKey = `${rowId}-${month}-${selectedYear}`;
@@ -688,37 +1198,6 @@ const IURKuPage = () => {
         }
       }
     });
-  };
-
-  const sendWhatsAppNotification = async (targetPhone, messageContent) => {
-    if (!targetPhone) {
-      return false;
-    }
-
-    let formattedPhone = targetPhone.toString().replace(/\D/g, "");
-    if (formattedPhone.startsWith("0")) {
-      formattedPhone = "62" + formattedPhone.slice(1);
-    }
-
-    try {
-      const response = await fetch("https://api.fonnte.com/send", {
-        method: "POST",
-        headers: {
-          Authorization: FONNTE_TOKEN,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          target: formattedPhone,
-          message: messageContent,
-        }),
-      });
-
-      const resData = await response.json();
-      return Boolean(resData.status);
-    } catch (err) {
-      console.error("❌ Error koneksi ke Fonnte API:", err);
-      return false;
-    }
   };
 
   const recordToLaporanKeuangan = async (
@@ -1156,11 +1635,34 @@ const IURKuPage = () => {
             Laporan Keuangan
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={handleSendReminderAllWarga}
+            disabled={sendingReminder || wargaData.length === 0}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-amber-600 text-white rounded-lg hover:bg-amber-700 disabled:opacity-50 transition-colors font-medium text-sm cursor-pointer"
+          >
+            <BellRing className="w-4 h-4" />
+            {sendingReminder ? "Mengirim..." : "Kirim Pengingat Semua"}
+          </button>
+
+          {selectedWargaIds.length > 0 && (
+            <button
+              type="button"
+              onClick={handleSendReminderSelectedWarga}
+              disabled={sendingReminder}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 transition-colors font-medium text-sm cursor-pointer"
+            >
+              <Send className="w-4 h-4" />
+              Kirim WA ({selectedWargaIds.length})
+            </button>
+          )}
+
           {selectedPayments.size > 0 && (
             <button
+              type="button"
               onClick={handleBatchPayment}
-              className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium"
+              className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium text-sm cursor-pointer"
             >
               Bayar ({selectedPayments.size})
             </button>
@@ -1233,14 +1735,42 @@ const IURKuPage = () => {
       </div>
 
       <div className="bg-white rounded-lg shadow-sm border overflow-hidden">
+        {selectedWargaIds.length > 0 && (
+          <div className="px-6 py-3 bg-blue-50/70 border-b flex flex-wrap justify-between items-center gap-2">
+            <span className="text-sm font-medium text-blue-900">
+              {selectedWargaIds.length} warga dipilih untuk WA pengingat
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleSendReminderSelectedWarga}
+                disabled={sendingReminder}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 text-xs font-semibold cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                Kirim WA Pengingat ({selectedWargaIds.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedWargaIds([])}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-100 text-xs font-medium cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                Reset Pilihan
+              </button>
+            </div>
+          </div>
+        )}
+
         {selectedPayments.size > 0 && (
           <div className="px-6 py-4 bg-gray-50 border-b flex justify-between items-center">
             <span className="text-sm font-medium text-gray-700">
               Total Tagihan Dipilih: Rp {selectedTotal.toLocaleString("id-ID")}
             </span>
             <button
+              type="button"
               onClick={handleBatchPayment}
-              className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium shadow-sm"
+              className="px-6 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors font-medium shadow-sm cursor-pointer"
             >
               Bayar ({selectedPayments.size}) - Rp{" "}
               {selectedTotal.toLocaleString("id-ID")}
@@ -1252,6 +1782,18 @@ const IURKuPage = () => {
           <table className="w-full border-collapse">
             <thead className="bg-gray-50">
               <tr>
+                <th
+                  rowSpan={2}
+                  className="px-3 py-3 text-center text-xs font-medium text-gray-500 uppercase border border-gray-300 w-10"
+                >
+                  <input
+                    type="checkbox"
+                    checked={isAllPageWargaSelected}
+                    onChange={handleToggleSelectAllPageWarga}
+                    title="Pilih warga di halaman ini untuk WA pengingat"
+                    className="w-4 h-4 cursor-pointer accent-blue-600 rounded"
+                  />
+                </th>
                 <th
                   rowSpan={2}
                   className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase border border-gray-300"
@@ -1289,103 +1831,121 @@ const IURKuPage = () => {
               </tr>
             </thead>
             <tbody className="bg-white">
-              {paginatedData.map((row, index) => (
-                <tr key={row.id} className="hover:bg-gray-50">
-                  <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300">
-                    {startIndex + index + 1}
-                  </td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300 font-medium min-w-[160px] whitespace-normal break-words">
-                    {row.nama_kk}
-                  </td>
-                  <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300 min-w-[260px] whitespace-normal break-words">
-                    {row.alamat}
-                  </td>
-                  {months.map((month) => {
-                    const payment = row.payments?.[month] ?? {
-                      amount: 0,
-                      status: "belum_bayar",
-                    };
-                    const paymentKey = `${row.id}-${month}-${selectedYear}`;
-                    const isSelected = selectedPayments.has(paymentKey);
-                    const isPaid = payment.status === "lunas";
-                    const isNonPayable =
-                      payment.isReward ||
-                      payment.isPembebasan ||
-                      payment.isPenghapusan;
+              {paginatedData.map((row, index) => {
+                const isWargaChecked = selectedWargaIds.includes(row.id);
 
-                    const nominal = getNominalForMonth(
-                      row.id,
-                      month,
-                      selectedYear,
-                      row.pembukuan,
-                      "display"
-                    );
+                return (
+                  <tr
+                    key={row.id}
+                    className={
+                      isWargaChecked ? "bg-blue-50/40" : "hover:bg-gray-50"
+                    }
+                  >
+                    <td className="px-3 py-3 text-center border border-gray-300">
+                      <input
+                        type="checkbox"
+                        checked={isWargaChecked}
+                        onChange={() => handleToggleWargaSelect(row.id)}
+                        title={`Pilih ${row.nama_kk} untuk WA pengingat`}
+                        className="w-4 h-4 cursor-pointer accent-blue-600 rounded"
+                      />
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300">
+                      {startIndex + index + 1}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300 font-medium min-w-[160px] whitespace-normal break-words">
+                      {row.nama_kk}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300 min-w-[260px] whitespace-normal break-words">
+                      {row.alamat}
+                    </td>
+                    {months.map((month) => {
+                      const payment = row.payments?.[month] ?? {
+                        amount: 0,
+                        status: "belum_bayar",
+                      };
+                      const paymentKey = `${row.id}-${month}-${selectedYear}`;
+                      const isSelected = selectedPayments.has(paymentKey);
+                      const isPaid = payment.status === "lunas";
+                      const isNonPayable =
+                        payment.isReward ||
+                        payment.isPembebasan ||
+                        payment.isPenghapusan;
 
-                    const displayAmount =
-                      payment.isPembebasan ||
-                      payment.isPenghapusan ||
-                      payment.isReward
-                        ? 0
-                        : nominal.amount > 0
-                        ? nominal.amount
-                        : isSelected
-                        ? nominal.originalAmount
-                        : 0;
+                      const nominal = getNominalForMonth(
+                        row.id,
+                        month,
+                        selectedYear,
+                        row.pembukuan,
+                        "display"
+                      );
 
-                    return (
-                      <td
-                        key={month}
-                        className={`px-2 py-3 text-center text-xs border border-gray-300 relative ${getCellStyle(
-                          payment
-                        )}`}
-                        onContextMenu={(e) =>
-                          handleRightClick(e, row.id, month, payment)
-                        }
-                      >
-                        <div className="relative pointer-events-none sm:pointer-events-auto">
-                          {!isPaid && !isNonPayable && (
-                            <div className="flex justify-center mb-1">
-                              <input
-                                type="checkbox"
-                                checked={isSelected}
-                                onChange={(e) =>
-                                  handleCheckboxChange(
-                                    row.id,
-                                    month,
-                                    e.target.checked
-                                  )
-                                }
-                                onClick={(e) => e.stopPropagation()}
-                                title="Pilih untuk pembayaran"
-                                className="w-4 h-4 cursor-pointer accent-blue-600 rounded"
-                              />
+                      const displayAmount =
+                        payment.isPembebasan ||
+                        payment.isPenghapusan ||
+                        payment.isReward
+                          ? 0
+                          : nominal.amount > 0
+                          ? nominal.amount
+                          : isSelected
+                          ? nominal.originalAmount
+                          : 0;
+
+                      return (
+                        <td
+                          key={month}
+                          className={`px-2 py-3 text-center text-xs border border-gray-300 relative ${getCellStyle(
+                            payment
+                          )}`}
+                          onContextMenu={(e) =>
+                            handleRightClick(e, row.id, month, payment)
+                          }
+                        >
+                          <div className="relative pointer-events-none sm:pointer-events-auto">
+                            {!isPaid && !isNonPayable && (
+                              <div className="flex justify-center mb-1">
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={(e) =>
+                                    handleCheckboxChange(
+                                      row.id,
+                                      month,
+                                      e.target.checked
+                                    )
+                                  }
+                                  onClick={(e) => e.stopPropagation()}
+                                  title="Pilih untuk pembayaran"
+                                  className="w-4 h-4 cursor-pointer accent-blue-600 rounded"
+                                />
+                              </div>
+                            )}
+
+                            <div
+                              className={`font-medium pointer-events-auto ${
+                                isPaid ? "text-white" : ""
+                              }`}
+                            >
+                              Rp {displayAmount.toLocaleString("id-ID")}
                             </div>
-                          )}
 
-                          <div
-                            className={`font-medium pointer-events-auto ${
-                              isPaid ? "text-white" : ""
-                            }`}
-                          >
-                            Rp {displayAmount.toLocaleString("id-ID")}
+                            {isPaid && payment.isReward && (
+                              <div className="text-[10px] mt-1 text-white font-bold bg-blue-700 rounded px-1">
+                                REWARD
+                              </div>
+                            )}
+                            {isPaid && payment.isPembebasan && (
+                              <div className="text-[10px] mt-1 text-white font-bold bg-purple-700 rounded px-1">
+                                BEBAS
+                              </div>
+                            )}
                           </div>
-
-                          {isPaid && payment.isReward && (
-                            <div className="text-[10px] mt-1 text-white font-bold bg-blue-700 rounded px-1">
-                              REWARD
-                            </div>
-                          )}
-                          {isPaid && payment.isPembebasan && (
-                            <div className="text-[10px] mt-1 text-white font-bold bg-purple-700 rounded px-1">
-                              BEBAS
-                            </div>
-                          )}
-                        </div>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -1417,6 +1977,7 @@ const IURKuPage = () => {
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
               disabled={currentPage === 1}
               className="px-3 py-1 border border-gray-300 rounded text-sm bg-white hover:bg-gray-100 disabled:opacity-50"
@@ -1427,6 +1988,7 @@ const IURKuPage = () => {
               {currentPage} / {totalPages || 1}
             </span>
             <button
+              type="button"
               onClick={() =>
                 setCurrentPage((prev) => Math.min(prev + 1, totalPages))
               }

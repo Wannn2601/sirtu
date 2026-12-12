@@ -13,9 +13,10 @@ import {
   ChevronRight,
   X,
   Trash2,
-  Upload,
   FileSpreadsheet,
   FileText,
+  CaseUpper,
+  Upload,
 } from "lucide-react";
 import Swal from "sweetalert2";
 import * as XLSX from "xlsx";
@@ -25,6 +26,636 @@ import { firestoreService } from "../../services/firebase";
 import { useAppState } from "../../contexts/AppContext";
 
 const toUpperNama = (val) => String(val || "").toUpperCase();
+
+const kkDataToImport = [
+  {
+    id_kk: "KK_RT005_RW008_001",
+    alamat: "Merbau Raya",
+    blok_hunian: "A",
+    no_rumah: "316",
+    nama_kepala_keluarga: "SLAMET RUDIANSAH",
+    nomor_kk: "3374111507200004",
+    no_hp: "",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_002",
+    alamat: "Merbau Raya",
+    blok_hunian: "A",
+    no_rumah: "316",
+    nama_kepala_keluarga: "YURIADI",
+    nomor_kk: "3374011212055286",
+    no_hp: "+6281326782683",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_003",
+    alamat: "Merbau Raya",
+    blok_hunian: "A",
+    no_rumah: "317",
+    nama_kepala_keluarga: "EDY SARDJONO",
+    nomor_kk: "3374111312052646",
+    no_hp: "+6285641137607",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_004",
+    alamat: "Merbau Raya",
+    blok_hunian: "A",
+    no_rumah: "317",
+    nama_kepala_keluarga: "HARDANTI WIDIHASTUTI",
+    nomor_kk: "6472050711230012",
+    no_hp: "",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_005",
+    alamat: "Merbau Raya",
+    blok_hunian: "A",
+    no_rumah: "318",
+    nama_kepala_keluarga: "MUHAMMAD HAFID",
+    nomor_kk: "3374111412058249",
+    no_hp: "+6282137508805",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_006",
+    alamat: "Merbau Raya",
+    blok_hunian: "A",
+    no_rumah: "320",
+    nama_kepala_keluarga: "UMAMAH",
+    nomor_kk: "3374111412053759",
+    no_hp: "+6283878385353",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_007",
+    alamat: "Merbau Raya",
+    blok_hunian: "B",
+    no_rumah: "149",
+    nama_kepala_keluarga: "KASIMIN",
+    nomor_kk: "3374111412055564",
+    no_hp: "+6281577770779",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_008",
+    alamat: "Merbau Raya",
+    blok_hunian: "B",
+    no_rumah: "150",
+    nama_kepala_keluarga: "WAWAN GUNAWAN UTAMA",
+    nomor_kk: "3374111212054511",
+    no_hp: "+6281514141456",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_009",
+    alamat: "Merbau Raya",
+    blok_hunian: "B",
+    no_rumah: "151",
+    nama_kepala_keluarga: "RUKMINI",
+    nomor_kk: "3374110602130011",
+    no_hp: "+6282329656150",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_010",
+    alamat: "Merbau Raya",
+    blok_hunian: "B",
+    no_rumah: "153",
+    nama_kepala_keluarga: "ESTIONO KUSBEKTI PUTRO",
+    nomor_kk: "3374112311060007",
+    no_hp: "+6281325575735",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_011",
+    alamat: "Merbau Raya",
+    blok_hunian: "B",
+    no_rumah: "157",
+    nama_kepala_keluarga: "SLAMET",
+    nomor_kk: "3374111412051560",
+    no_hp: "+6285225935582",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_012",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "C",
+    no_rumah: "321",
+    nama_kepala_keluarga: "KOESHARYANTO",
+    nomor_kk: "3374111512055485",
+    no_hp: "089614195189",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_013",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "C",
+    no_rumah: "322",
+    nama_kepala_keluarga: "GRESSA GEMILANG",
+    nomor_kk: "337403290311006",
+    no_hp: "+628121558805",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_014",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "C",
+    no_rumah: "323",
+    nama_kepala_keluarga: "RISKA ARDIARTA",
+    nomor_kk: "3374111301230005",
+    no_hp: "",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_015",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "C",
+    no_rumah: "323",
+    nama_kepala_keluarga: "YUSTINUS ARIOTO UTOMO",
+    nomor_kk: "3374111412058630",
+    no_hp: "+6285865952103",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_016",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "C",
+    no_rumah: "325",
+    nama_kepala_keluarga: "SATRIO PINADITO",
+    nomor_kk: "3374113107130001",
+    no_hp: "+6281310967773",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_017",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "D",
+    no_rumah: "171",
+    nama_kepala_keluarga: "RUSTIYAMTA",
+    nomor_kk: "3374111212059621",
+    no_hp: "081284582628",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_018",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "D",
+    no_rumah: "172",
+    nama_kepala_keluarga: "NETTY APRILIASTUTI",
+    nomor_kk: "3374110307190003",
+    no_hp: "+628112701012",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_019",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "D",
+    no_rumah: "172",
+    nama_kepala_keluarga: "WAHYU SRI INDIYAH",
+    nomor_kk: "337411512050106",
+    no_hp: "",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_020",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "D",
+    no_rumah: "174",
+    nama_kepala_keluarga: "ANUGERAH BAGUS ANANDIKA",
+    nomor_kk: "3374110607200005",
+    no_hp: "082111127274",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_021",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "D",
+    no_rumah: "175",
+    nama_kepala_keluarga: "TRIBIYATI",
+    nomor_kk: "33741115120522506",
+    no_hp: "+6285713507110",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_022",
+    alamat: "Merbau Selatan Dalam I",
+    blok_hunian: "D",
+    no_rumah: "176",
+    nama_kepala_keluarga: "SRI HANDAYANI",
+    nomor_kk: "3374111403180007",
+    no_hp: "",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_023",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "D",
+    no_rumah: "177",
+    nama_kepala_keluarga: "DIDID PRAWIRADIKARTA",
+    nomor_kk: "3373042608130005",
+    no_hp: "081234934556",
+    status_kk: "Kontrak",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_024",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "D",
+    no_rumah: "178",
+    nama_kepala_keluarga: "DJUHADI S",
+    nomor_kk: "3374111412057624",
+    no_hp: "085640220054",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_025",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "D",
+    no_rumah: "178",
+    nama_kepala_keluarga: "SANDRA SUKMANAHADI",
+    nomor_kk: "33741111005170006",
+    no_hp: "",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_026",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "D",
+    no_rumah: "180",
+    nama_kepala_keluarga: "DICKY",
+    nomor_kk: "3374111412055160",
+    no_hp: "08156586622",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_027",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "D",
+    no_rumah: "180",
+    nama_kepala_keluarga: "RAGABI REZA NEKTARA",
+    nomor_kk: "3374110309200005",
+    no_hp: "",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_028",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "E",
+    no_rumah: "193",
+    nama_kepala_keluarga: "IRWAN",
+    nomor_kk: "3374111207070009",
+    no_hp: "081326799288",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_029",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "E",
+    no_rumah: "194",
+    nama_kepala_keluarga: "ARIS WARSITO",
+    nomor_kk: "3374111212053719",
+    no_hp: "+6282224485424",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_030",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "E",
+    no_rumah: "194",
+    nama_kepala_keluarga: "DIAN YUNITA SARI",
+    nomor_kk: "3374110301120019",
+    no_hp: "+6282136640216",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_031",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "E",
+    no_rumah: "195",
+    nama_kepala_keluarga: "WAHYU CANDRA TAMA",
+    nomor_kk: "33741130906230005",
+    no_hp: "",
+    status_kk: "Kontrak",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_032",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "E",
+    no_rumah: "197",
+    nama_kepala_keluarga: "TITIK ULFAH",
+    nomor_kk: "3374112310190001",
+    no_hp: "+6282133309344",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+  {
+    id_kk: "KK_RT005_RW008_033",
+    alamat: "Merbau Selatan Dalam",
+    blok_hunian: "E",
+    no_rumah: "199",
+    nama_kepala_keluarga: "DJUNAEDI",
+    nomor_kk: "3374111412051511",
+    no_hp: "+628156639553",
+    status_kk: "Tetap",
+    keterangan: "",
+    rt: "005",
+    rw: "008",
+    kelurahan: "PADANGSARI",
+    kecamatan: "",
+    kabupaten_kota: "SEMARANG",
+    provinsi: "",
+    negara: "",
+    jumlah_warga: 0,
+  },
+]; //[cite: 10, 11]
 
 const DataKKPage = () => {
   const { state } = useAppState();
@@ -168,6 +799,129 @@ const DataKKPage = () => {
     }
   };
 
+  const handleImportPdfKK = async () => {
+    const existingKKSet = new Set(
+      kkData.map((item) => String(item.nomor_kk || "").trim()).filter(Boolean)
+    );
+
+    const newItems = kkDataToImport.filter(
+      (item) => !existingKKSet.has(String(item.nomor_kk).trim())
+    );
+
+    if (newItems.length === 0) {
+      Swal.fire(
+        "Info",
+        "Semua 33 data KK dari PDF sudah ada di Firebase.",
+        "info"
+      );
+      return;
+    }
+
+    const confirm = await Swal.fire({
+      title: "Import Data KK dari PDF?",
+      text: `${newItems.length} data KK baru akan ditambahkan ke koleksi kkData di Firebase.`,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Ya, Import",
+      cancelButtonText: "Batal",
+      confirmButtonColor: "#2563eb",
+      cancelButtonColor: "#6b7280",
+    });
+
+    if (!confirm.isConfirmed) return;
+
+    try {
+      setLoading(true);
+      const now = new Date();
+      const todayStr = now.toISOString().split("T")[0];
+
+      await Promise.all(
+        newItems.map((item) =>
+          firestoreService.add("kkData", {
+            ...item,
+            tanggal_terbit: "",
+            tanggal_daftar_kk: todayStr,
+            tanggal_pindah: null,
+            file_gambar: null,
+            file_surat_kontrak: null,
+            createdAt: now,
+            updatedAt: now,
+          })
+        )
+      );
+
+      await loadKKData();
+      Swal.fire(
+        "Berhasil!",
+        `${newItems.length} data KK berhasil diimport ke Firebase.`,
+        "success"
+      );
+    } catch (error) {
+      console.error("Error importing KK data:", error);
+      Swal.fire("Error!", "Gagal mengimport data KK ke Firebase.", "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleUppercaseAllKK = async () => {
+    const targets = kkData.filter((kk) => {
+      const current = String(kk.nama_kepala_keluarga || "");
+      return current !== "" && current !== current.toUpperCase();
+    });
+
+    if (targets.length === 0) {
+      Swal.fire({
+        title: "Sudah Uppercase",
+        text: "Seluruh nama kepala keluarga di Firebase sudah berformat huruf kapital semua.",
+        icon: "info",
+      });
+      return;
+    }
+
+    const confirm = await Swal.fire({
+      title: "Update Nama Kepala Keluarga?",
+      text: `${targets.length} data KK akan diubah nama kepala keluarganya menjadi huruf kapital (UPPERCASE) di Firebase.`,
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Ya, Update",
+      cancelButtonText: "Batal",
+      confirmButtonColor: "#7c3aed",
+      cancelButtonColor: "#6b7280",
+    });
+
+    if (!confirm.isConfirmed) return;
+
+    try {
+      setLoading(true);
+      const now = new Date();
+      await Promise.all(
+        targets.map((kk) =>
+          firestoreService.update("kkData", kk.id, {
+            nama_kepala_keluarga: toUpperNama(kk.nama_kepala_keluarga),
+            updatedAt: now,
+          })
+        )
+      );
+
+      await loadKKData();
+      Swal.fire({
+        title: "Berhasil!",
+        text: `${targets.length} nama kepala keluarga berhasil diubah menjadi UPPERCASE di Firebase.`,
+        icon: "success",
+      });
+    } catch (error) {
+      console.error("Error updating uppercase KK:", error);
+      Swal.fire(
+        "Error!",
+        "Gagal mengupdate nama kepala keluarga ke Firebase.",
+        "error"
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleBlockSelection = (block) => {
     setSelectedBlock(block);
     setFormData((prev) => ({
@@ -194,117 +948,6 @@ const DataKKPage = () => {
     setShowAddressDropdown(false);
     setAddressSearchTerm("");
     setNamaKepala(pemilikUpper);
-  };
-
-  const handleSendHousingDummyData = async () => {
-    const result = await Swal.fire({
-      title: "Kirim Data Dummy Hunian",
-      text: "Apakah Anda yakin ingin mengirim data dummy hunian ke Firebase?",
-      icon: "question",
-      showCancelButton: true,
-      confirmButtonText: "Ya, Kirim",
-      cancelButtonText: "Batal",
-      confirmButtonColor: "#3b82f6",
-      cancelButtonColor: "#6b7280",
-    });
-
-    if (result.isConfirmed) {
-      try {
-        setLoading(true);
-        const dummyHousingData = [
-          {
-            blok: "A01",
-            nomor_rumah: "01",
-            alamat: "Jl. Mawar No. 1",
-            status_hunian: "Dihuni",
-            pemilik: "Ahmad Suryadi",
-            penghuni: "Ahmad Suryadi",
-            jumlah_penghuni: 4,
-          },
-          {
-            blok: "A01",
-            nomor_rumah: "02",
-            alamat: "Jl. Mawar No. 2",
-            status_hunian: "Kosong",
-            pemilik: "Siti Nurhaliza",
-            penghuni: "",
-            jumlah_penghuni: 0,
-          },
-          {
-            blok: "A02",
-            nomor_rumah: "01",
-            alamat: "Jl. Melati No. 1",
-            status_hunian: "Dihuni",
-            pemilik: "Budi Santoso",
-            penghuni: "Budi Santoso",
-            jumlah_penghuni: 3,
-          },
-          {
-            blok: "A02",
-            nomor_rumah: "02",
-            alamat: "Jl. Melati No. 2",
-            status_hunian: "Kosong",
-            pemilik: "Andi Wijaya",
-            penghuni: "",
-            jumlah_penghuni: 0,
-          },
-          {
-            blok: "B01",
-            nomor_rumah: "01",
-            alamat: "Jl. Anggrek No. 1",
-            status_hunian: "Dihuni",
-            pemilik: "Dewi Sartika",
-            penghuni: "Dewi Sartika",
-            jumlah_penghuni: 5,
-          },
-          {
-            blok: "B01",
-            nomor_rumah: "02",
-            alamat: "Jl. Anggrek No. 2",
-            status_hunian: "Kosong",
-            pemilik: "Rudi Hartono",
-            penghuni: "",
-            jumlah_penghuni: 0,
-          },
-          {
-            blok: "B02",
-            nomor_rumah: "01",
-            alamat: "Jl. Dahlia No. 1",
-            status_hunian: "Dihuni",
-            pemilik: "Maya Sari",
-            penghuni: "Maya Sari",
-            jumlah_penghuni: 2,
-          },
-          {
-            blok: "C01",
-            nomor_rumah: "01",
-            alamat: "Jl. Kenanga No. 1",
-            status_hunian: "Dihuni",
-            pemilik: "Joko Widodo",
-            penghuni: "Joko Widodo",
-            jumlah_penghuni: 4,
-          },
-        ];
-
-        await firestoreService.addBatch("hunian", dummyHousingData);
-        await loadHousingData();
-
-        Swal.fire({
-          title: "Berhasil!",
-          text: `${dummyHousingData.length} data dummy hunian berhasil dikirim ke Firebase.`,
-          icon: "success",
-        });
-      } catch (error) {
-        console.error("[v0] Error sending housing dummy data:", error);
-        Swal.fire({
-          title: "Error!",
-          text: "Gagal mengirim data dummy hunian ke Firebase.",
-          icon: "error",
-        });
-      } finally {
-        setLoading(false);
-      }
-    }
   };
 
   const handleSave = async () => {
@@ -833,6 +1476,24 @@ const DataKKPage = () => {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              {/* <button
+                type="button"
+                onClick={handleImportPdfKK}
+                disabled={loading}
+                className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+              >
+                <Upload className="w-4 h-4" />
+                Import PDF KK
+              </button> */}
+              <button
+                type="button"
+                onClick={handleUppercaseAllKK}
+                disabled={loading || kkData.length === 0}
+                className="flex items-center gap-2 px-4 py-2 bg-violet-600 text-white rounded-lg hover:bg-violet-700 disabled:opacity-50"
+              >
+                <CaseUpper className="w-4 h-4" />
+                Uppercase Nama KK
+              </button>
               <button
                 type="button"
                 onClick={handleDownloadExcel}

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Plus, Edit, Trash2, Search, X, Eye, EyeOff } from "lucide-react";
+import { Plus, Edit, Trash2, Search, X, Eye, EyeOff, Send } from "lucide-react";
 import Swal from "sweetalert2";
 import {
   collection,
@@ -15,7 +15,6 @@ import {
 } from "firebase/firestore";
 import { db } from "../../services/firebase";
 import { useAppState } from "../../contexts/AppContext";
-import { buildDefaultPermissionsFromModules } from "../../utils/accessControl";
 
 const ACCOUNT_LEVELS = [
   "Ketua RT",
@@ -34,13 +33,19 @@ const formatDateISO = (date) => {
   return `${year}-${month}-${day}`;
 };
 
+// Default: tanggal kemarin sampai 1 tahun ke depan
 const getDefaultDateRange = () => {
   const now = new Date();
-  const nextYear = new Date(now);
-  nextYear.setFullYear(now.getFullYear() + 1);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+
+  const oneYearAhead = new Date(yesterday);
+  oneYearAhead.setFullYear(yesterday.getFullYear() + 1);
+
   return {
-    awal: formatDateISO(now),
-    akhir: formatDateISO(nextYear),
+    awal: formatDateISO(yesterday),
+    akhir: formatDateISO(oneYearAhead),
+    bayarTerakhir: formatDateISO(yesterday),
   };
 };
 
@@ -50,22 +55,39 @@ const DEFAULT_USER_TEMPLATE = {
   Provinsi: "Jawa Tengah",
   RT: "005",
   RW: "008",
+  alamat: "",
+  created_by_id: "",
+  created_by_level: "",
+  created_by_nama: "",
+  created_by_username: "",
   date_akhirpakai: "",
   date_awalpakai: "",
   date_bayar_terakhir: "",
   email: "",
   hp: "",
+  id: 1,
   id_client: "0100500800000001",
   kabupaten_kota: "Semarang",
   kecamatan: "Banyumanik",
+  kepala_keluarga: "",
   level: "warga",
+  level_akun: "Warga",
   logo_url: "",
   nama: "",
+  nama_pemilik_akun: "",
   password: "",
   status: "aktif",
   username: "",
   website: "https://www.0508padangsari.or.id/",
   wilayah_administratif: "Kota",
+};
+
+// Hapus field permissions & hak_akses jika ada pada objek
+const stripAccessFields = (obj) => {
+  const cleaned = { ...obj };
+  delete cleaned.permissions;
+  delete cleaned.hak_akses;
+  return cleaned;
 };
 
 const PenggunaPage = () => {
@@ -75,9 +97,8 @@ const PenggunaPage = () => {
   const [kkData, setKkData] = useState([]);
   const [wargaData, setWargaData] = useState([]);
   const [pengurusRTData, setPengurusRTData] = useState([]);
-  const [modulesData, setModulesData] = useState([]);
-  const [defaultPermissions, setDefaultPermissions] = useState({});
 
+  const [submittingAllUsers, setSubmittingAllUsers] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [searchTerm, setSearchTerm] = useState("");
@@ -106,7 +127,8 @@ const PenggunaPage = () => {
     }
     if (typeof window !== "undefined") {
       try {
-        const raw = localStorage.getItem("user");
+        const raw =
+          localStorage.getItem("user") || localStorage.getItem("app_user");
         if (raw) return JSON.parse(raw);
       } catch (_) {
         // abaikan error parse localStorage
@@ -179,35 +201,11 @@ const PenggunaPage = () => {
       }
     );
 
-    const unsubModules = onSnapshot(
-      collection(db, "modules"),
-      (snap) => {
-        setModulesData(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      },
-      (err) => {
-        console.error("Error listening modules:", err);
-      }
-    );
-
-    const unsubDefaultPermissions = onSnapshot(
-      doc(db, "permissions", "default"),
-      (snap) => {
-        if (snap.exists()) {
-          setDefaultPermissions(snap.data());
-        }
-      },
-      (err) => {
-        console.error("Error listening default permissions:", err);
-      }
-    );
-
     return () => {
       unsubUsers();
       unsubKK();
       unsubWarga();
       unsubPengurus();
-      unsubModules();
-      unsubDefaultPermissions();
     };
   }, []);
 
@@ -245,60 +243,6 @@ const PenggunaPage = () => {
     return !limits[level] || getUserLevelCount(level) < limits[level];
   };
 
-  const mapLevelToRoleKey = (levelLabel) => {
-    const val = String(levelLabel || "")
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, " ");
-
-    if (val === "ketua rt" || val === "pak rt") return "ketua rt";
-    if (val === "ketua pkk") return "ketua pkk";
-    if (val === "sekretaris rt" || val === "sekretaris") return "sekretaris rt";
-    if (val === "sekretaris pkk") return "sekretaris pkk";
-    if (val === "bendahara rt" || val === "bendahara") return "bendahara rt";
-    if (val === "bendahara pkk") return "bendahara pkk";
-    if (val === "warga" || val === "anggota") return "warga";
-    return val;
-  };
-
-  const resolvePermissionsByLevel = (levelLabel) => {
-    const roleKey = mapLevelToRoleKey(levelLabel);
-    const fallbackMap = buildDefaultPermissionsFromModules(modulesData || []);
-    const perms = {};
-
-    const allMenuIds = new Set([
-      ...Object.keys(fallbackMap || {}),
-      ...(defaultPermissions && typeof defaultPermissions === "object"
-        ? Object.keys(defaultPermissions)
-        : []),
-    ]);
-
-    allMenuIds.forEach((moduleId) => {
-      const firestoreRoleMap =
-        defaultPermissions && typeof defaultPermissions === "object"
-          ? defaultPermissions[moduleId]
-          : null;
-      const computedRoleMap = fallbackMap ? fallbackMap[moduleId] : null;
-
-      if (roleKey === "ketua rt" || roleKey === "client") {
-        perms[moduleId] = true;
-        return;
-      }
-
-      if (firestoreRoleMap && typeof firestoreRoleMap === "object") {
-        perms[moduleId] = Boolean(
-          firestoreRoleMap[roleKey] ?? computedRoleMap?.[roleKey] ?? false
-        );
-      } else if (computedRoleMap && typeof computedRoleMap === "object") {
-        perms[moduleId] = Boolean(computedRoleMap[roleKey]);
-      } else {
-        perms[moduleId] = false;
-      }
-    });
-
-    return perms;
-  };
-
   const handleInputChange = (e) => {
     const { name, value } = e.target;
 
@@ -322,6 +266,7 @@ const PenggunaPage = () => {
       const selectedWarga = wargaData.find((w) => w.nama === value);
       const nik = selectedWarga ? selectedWarga.nik || "" : "";
       const phone = selectedWarga ? selectedWarga.no_telepon || "" : "";
+      const emailWarga = selectedWarga ? selectedWarga.email || "" : "";
       const pengurus = findPengurusByNama(value);
       const resolvedLevel = (pengurus && pengurus.level) || "Warga";
 
@@ -329,6 +274,7 @@ const PenggunaPage = () => {
         ...prev,
         nama_pemilik_akun: value,
         username: nik,
+        email: emailWarga || prev.email,
         hp: phone || prev.hp,
         level_akun: resolvedLevel,
       }));
@@ -343,6 +289,225 @@ const PenggunaPage = () => {
       .map((u) => Number(u.id))
       .filter((n) => Number.isFinite(n));
     return numericIds.length > 0 ? Math.max(...numericIds) + 1 : 1;
+  };
+
+  // Rakitan data lengkap otomatis untuk setiap user (baik user baru maupun update semua user)
+  const buildCompleteUserRecord = ({
+    rawUser = {},
+    numericId,
+    isNew = false,
+  }) => {
+    const range = getDefaultDateRange();
+    const creator = getCurrentCreator();
+
+    const matchedWarga = (wargaData || []).find(
+      (w) =>
+        w.nama === (rawUser.nama_pemilik_akun || rawUser.nama) ||
+        (rawUser.username && String(w.nik || "") === String(rawUser.username))
+    );
+
+    const matchedKK = (kkData || []).find(
+      (k) =>
+        k.nama_kepala_keluarga ===
+          (rawUser.kepala_keluarga || matchedWarga?.kepala_keluarga) ||
+        k.kepala_keluarga ===
+          (rawUser.kepala_keluarga || matchedWarga?.kepala_keluarga)
+    );
+
+    const resolvedNama =
+      rawUser.nama_pemilik_akun ||
+      rawUser.nama ||
+      matchedWarga?.nama ||
+      rawUser.username ||
+      `Pengguna ${numericId}`;
+
+    const resolvedKK =
+      rawUser.kepala_keluarga ||
+      matchedWarga?.kepala_keluarga ||
+      matchedKK?.nama_kepala_keluarga ||
+      resolvedNama;
+
+    const resolvedAlamat =
+      rawUser.alamat ||
+      (matchedKK
+        ? `${matchedKK.alamat || ""} ${matchedKK.no_rumah || ""}`.trim()
+        : "") ||
+      matchedWarga?.alamat ||
+      creator?.alamat ||
+      DEFAULT_USER_TEMPLATE.alamat;
+
+    const resolvedLevelAkun =
+      rawUser.level_akun ||
+      (rawUser.level
+        ? String(rawUser.level)
+            .split(" ")
+            .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+            .join(" ")
+        : "Warga");
+
+    const resolvedLevel = String(
+      rawUser.level || resolvedLevelAkun || "warga"
+    )
+      .trim()
+      .toLowerCase();
+
+    const resolvedUsername =
+      rawUser.username ||
+      matchedWarga?.nik ||
+      `user_${numericId}`;
+
+    const resolvedPassword = rawUser.password || "123456";
+    const resolvedEmail =
+      rawUser.email ||
+      matchedWarga?.email ||
+      creator?.email ||
+      `${String(resolvedUsername).replace(/\s+/g, "").toLowerCase()}@sirtu.local`;
+
+    const resolvedHp =
+      rawUser.hp ||
+      matchedWarga?.no_telepon ||
+      matchedWarga?.hp ||
+      creator?.hp ||
+      "081234567890";
+
+    const record = stripAccessFields({
+      ...DEFAULT_USER_TEMPLATE,
+      ...rawUser,
+      Kelurahan:
+        rawUser.Kelurahan || creator?.Kelurahan || DEFAULT_USER_TEMPLATE.Kelurahan,
+      Negara: rawUser.Negara || creator?.Negara || DEFAULT_USER_TEMPLATE.Negara,
+      Provinsi:
+        rawUser.Provinsi || creator?.Provinsi || DEFAULT_USER_TEMPLATE.Provinsi,
+      RT: rawUser.RT || creator?.RT || DEFAULT_USER_TEMPLATE.RT,
+      RW: rawUser.RW || creator?.RW || DEFAULT_USER_TEMPLATE.RW,
+      alamat: resolvedAlamat,
+      created_by_id:
+        rawUser.created_by_id ||
+        creator?.docId ||
+        (creator?.id !== undefined ? String(creator.id) : "") ||
+        DEFAULT_USER_TEMPLATE.created_by_id,
+      created_by_level:
+        rawUser.created_by_level ||
+        creator?.level ||
+        creator?.level_akun ||
+        DEFAULT_USER_TEMPLATE.created_by_level,
+      created_by_nama:
+        rawUser.created_by_nama ||
+        creator?.nama ||
+        creator?.nama_pemilik_akun ||
+        DEFAULT_USER_TEMPLATE.created_by_nama,
+      created_by_username:
+        rawUser.created_by_username ||
+        creator?.username ||
+        DEFAULT_USER_TEMPLATE.created_by_username,
+      date_awalpakai: isNew
+        ? range.awal
+        : rawUser.date_awalpakai || range.awal,
+      date_akhirpakai: isNew
+        ? range.akhir
+        : rawUser.date_akhirpakai || range.akhir,
+      date_bayar_terakhir: isNew
+        ? range.bayarTerakhir
+        : rawUser.date_bayar_terakhir || range.bayarTerakhir,
+      email: resolvedEmail,
+      hp: resolvedHp,
+      id: numericId,
+      id_client:
+        rawUser.id_client ||
+        state?.auth?.idClient ||
+        creator?.id_client ||
+        DEFAULT_USER_TEMPLATE.id_client,
+      kabupaten_kota:
+        rawUser.kabupaten_kota ||
+        creator?.kabupaten_kota ||
+        DEFAULT_USER_TEMPLATE.kabupaten_kota,
+      kecamatan:
+        rawUser.kecamatan ||
+        creator?.kecamatan ||
+        DEFAULT_USER_TEMPLATE.kecamatan,
+      kepala_keluarga: resolvedKK,
+      level: resolvedLevel,
+      level_akun: resolvedLevelAkun,
+      logo_url:
+        rawUser.logo_url !== undefined
+          ? rawUser.logo_url
+          : creator?.logo_url ?? DEFAULT_USER_TEMPLATE.logo_url,
+      nama: resolvedNama,
+      nama_pemilik_akun: resolvedNama,
+      password: resolvedPassword,
+      status: rawUser.status || "aktif",
+      username: resolvedUsername,
+      website:
+        rawUser.website || creator?.website || DEFAULT_USER_TEMPLATE.website,
+      wilayah_administratif:
+        rawUser.wilayah_administratif ||
+        creator?.wilayah_administratif ||
+        DEFAULT_USER_TEMPLATE.wilayah_administratif,
+      createdAt: isNew ? serverTimestamp() : rawUser.createdAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    delete record.docId;
+    return record;
+  };
+
+  // Satu tombol: lengkapi & kirim semua user di Firebase dengan data lengkap + masa pakai default (tanpa permissions & hak_akses)
+  const handleSendAllUsersToFirebase = async () => {
+    setSubmittingAllUsers(true);
+    try {
+      const range = getDefaultDateRange();
+      const existingUsers = Array.isArray(userAccountsData)
+        ? userAccountsData
+        : [];
+
+      if (existingUsers.length === 0) {
+        await Swal.fire(
+          "Info",
+          "Tidak ada data user di koleksi users Firebase untuk diperbarui.",
+          "info"
+        );
+        return;
+      }
+
+      let updatedCount = 0;
+
+      for (let i = 0; i < existingUsers.length; i++) {
+        const u = existingUsers[i];
+        const docId = u.docId || (u.id !== undefined ? String(u.id) : "");
+        const numericId =
+          u.id !== undefined && u.id !== null && Number.isFinite(Number(u.id))
+            ? Number(u.id)
+            : i + 1;
+
+        const completePayload = buildCompleteUserRecord({
+          rawUser: u,
+          numericId,
+          isNew: false,
+        });
+
+        if (docId) {
+          await updateDoc(doc(db, "users", docId), completePayload);
+          updatedCount += 1;
+        }
+      }
+
+      await Swal.fire({
+        icon: "success",
+        title: "Berhasil Dikirim!",
+        text: `${updatedCount} user di Firebase berhasil dilengkapi & dikirim (masa pakai ${range.awal} s/d ${range.akhir}, tanpa permissions & hak_akses).`,
+        timer: 2500,
+        showConfirmButton: false,
+      });
+    } catch (error) {
+      console.error("Error sending all users to Firebase:", error);
+      await Swal.fire(
+        "Gagal",
+        error?.message || "Gagal mengirim semua user ke Firebase",
+        "error"
+      );
+    } finally {
+      setSubmittingAllUsers(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -397,90 +562,64 @@ const PenggunaPage = () => {
       }
     }
 
-    const creator = getCurrentCreator();
-    const creatorInfo = creator
-      ? {
-          created_by_id: creator.docId || creator.id || "",
-          created_by_username: creator.username || "",
-          created_by_nama: creator.nama || creator.nama_pemilik_akun || "",
-          created_by_level: creator.level || creator.level_akun || "",
-        }
-      : {
-          created_by_id: "",
-          created_by_username: "",
-          created_by_nama: "",
-          created_by_level: "",
-        };
-
-    const defaultDates = getDefaultDateRange();
-    const awalPakai =
-      editingItem?.date_awalpakai || creator?.date_awalpakai || defaultDates.awal;
-    const akhirPakai =
-      editingItem?.date_akhirpakai ||
-      creator?.date_akhirpakai ||
-      defaultDates.akhir;
-
-    const resolvedPerms = resolvePermissionsByLevel(formData.level_akun);
-    const normalizedLevel = String(formData.level_akun || "warga")
-      .trim()
-      .toLowerCase();
-
-    const basePayload = {
-      ...DEFAULT_USER_TEMPLATE,
-      Kelurahan: creator?.Kelurahan || DEFAULT_USER_TEMPLATE.Kelurahan,
-      Negara: creator?.Negara || DEFAULT_USER_TEMPLATE.Negara,
-      Provinsi: creator?.Provinsi || DEFAULT_USER_TEMPLATE.Provinsi,
-      RT: creator?.RT || DEFAULT_USER_TEMPLATE.RT,
-      RW: creator?.RW || DEFAULT_USER_TEMPLATE.RW,
-      date_awalpakai: awalPakai,
-      date_akhirpakai: akhirPakai,
-      date_bayar_terakhir: creator?.date_bayar_terakhir ?? "",
-      email: formData.email || creator?.email || "",
-      hp: formData.hp || creator?.hp || "",
-      id_client:
-        state?.auth?.idClient ||
-        creator?.id_client ||
-        DEFAULT_USER_TEMPLATE.id_client,
-      kabupaten_kota:
-        creator?.kabupaten_kota || DEFAULT_USER_TEMPLATE.kabupaten_kota,
-      kecamatan: creator?.kecamatan || DEFAULT_USER_TEMPLATE.kecamatan,
-      level: normalizedLevel,
-      logo_url: creator?.logo_url ?? "",
-      nama: formData.nama_pemilik_akun,
-      password: formData.password,
-      status: formData.status || "aktif",
-      username: formData.username,
-      website: creator?.website || DEFAULT_USER_TEMPLATE.website,
-      wilayah_administratif:
-        creator?.wilayah_administratif ||
-        DEFAULT_USER_TEMPLATE.wilayah_administratif,
-      kepala_keluarga: formData.kepala_keluarga,
-      alamat: formData.alamat,
-      nama_pemilik_akun: formData.nama_pemilik_akun,
-      level_akun: formData.level_akun,
-      permissions: resolvedPerms,
-      hak_akses: resolvedPerms,
-      updatedAt: serverTimestamp(),
-    };
-
     try {
       if (editingItem) {
-        await updateDoc(doc(db, "users", editingItem.docId || editingItem.id), {
-          ...basePayload,
-          id: editingItem.id ?? 1,
+        const targetDocId = editingItem.docId || String(editingItem.id);
+        const numericId =
+          editingItem.id !== undefined && editingItem.id !== null
+            ? editingItem.id
+            : 1;
+
+        const updatedPayload = buildCompleteUserRecord({
+          rawUser: {
+            ...editingItem,
+            kepala_keluarga: formData.kepala_keluarga,
+            alamat: formData.alamat,
+            nama_pemilik_akun: formData.nama_pemilik_akun,
+            nama: formData.nama_pemilik_akun,
+            level_akun: formData.level_akun,
+            level: String(formData.level_akun || "warga")
+              .trim()
+              .toLowerCase(),
+            username: formData.username,
+            password: formData.password,
+            email: formData.email,
+            hp: formData.hp,
+            status: formData.status || "aktif",
+          },
+          numericId,
+          isNew: false,
         });
+
+        await updateDoc(doc(db, "users", targetDocId), updatedPayload);
         await Swal.fire(
           "Berhasil",
           "Data pengguna berhasil diperbarui",
           "success"
         );
       } else {
-        await addDoc(collection(db, "users"), {
-          ...basePayload,
-          id: getNextNumericId(),
-          createdAt: serverTimestamp(),
-          ...creatorInfo,
+        const nextId = getNextNumericId();
+        const newPayload = buildCompleteUserRecord({
+          rawUser: {
+            kepala_keluarga: formData.kepala_keluarga,
+            alamat: formData.alamat,
+            nama_pemilik_akun: formData.nama_pemilik_akun,
+            nama: formData.nama_pemilik_akun,
+            level_akun: formData.level_akun,
+            level: String(formData.level_akun || "warga")
+              .trim()
+              .toLowerCase(),
+            username: formData.username,
+            password: formData.password,
+            email: formData.email,
+            hp: formData.hp,
+            status: formData.status || "aktif",
+          },
+          numericId: nextId,
+          isNew: true,
         });
+
+        await addDoc(collection(db, "users"), newPayload);
         await Swal.fire("Berhasil", "Akun pengguna berhasil dibuat", "success");
       }
 
@@ -564,15 +703,33 @@ const PenggunaPage = () => {
           <h1 className="text-2xl font-bold text-gray-900">Pengguna</h1>
           <p className="text-gray-600">Kelola akun pengguna sistem</p>
         </div>
-        <motion.button
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
-          onClick={() => setShowModal(true)}
-          className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          Buat Akun
-        </motion.button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* <motion.button
+            type="button"
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+            disabled={submittingAllUsers}
+            onClick={handleSendAllUsersToFirebase}
+            className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors"
+          >
+            <Send className="w-4 h-4" />
+            <span>
+              {submittingAllUsers
+                ? "Mengirim..."
+                : "Kirim Semua User ke Firebase"}
+            </span>
+          </motion.button> */}
+          <motion.button
+            type="button"
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.98 }}
+            onClick={() => setShowModal(true)}
+            className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            Buat Akun
+          </motion.button>
+        </div>
       </div>
 
       <div className="flex flex-col md:flex-row gap-4 items-center justify-between">
