@@ -845,7 +845,7 @@ const TableModulPage = () => {
             </p>
           </div>
           <div className="mt-4 md:mt-0 flex flex-wrap gap-2">
-            <motion.button
+            {/* <motion.button
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
               onClick={handleForceRestoreFullDataset}
@@ -862,7 +862,7 @@ const TableModulPage = () => {
             >
               <Upload className="w-4 h-4" />
               <span>Kirim Data Dummy Lengkap</span>
-            </motion.button>
+            </motion.button> */}
             <motion.button
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
