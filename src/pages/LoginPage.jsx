@@ -9,6 +9,7 @@ import { collection, doc, getDoc, getDocs, updateDoc } from "firebase/firestore"
 import { db } from "../services/firebase";
 import { normalizeRoleKey } from "../utils/accessControl";
 
+const FONNTE_VERIFICATION_TOKEN = "znnG3G6TfBh2g7z2Hcgf";
 const TOKEN_EXPIRY_MS = 5 * 60 * 1000; // 5 menit
 
 const generateRandomAlphanumericToken = (length = 6) => {
@@ -48,6 +49,36 @@ const getPhoneVariants = (rawPhone) => {
     [rawPhone, digits, normalized62, local0, plus62]
       .map((v) => String(v || "").trim())
       .filter(Boolean)
+  );
+};
+
+const isSuperAdminRecord = (record) => {
+  if (!record || typeof record !== "object") return false;
+  const level = String(record.level || "").trim().toLowerCase();
+  const levelAkun = String(record.level_akun || "").trim().toLowerCase();
+  const mode = String(record.login_mode || "").trim().toLowerCase();
+  return (
+    level === "superadmin" ||
+    levelAkun === "superadmin" ||
+    level === "super admin" ||
+    levelAkun === "super admin" ||
+    mode === "superadmin"
+  );
+};
+
+export const isPhoneVerifiedRecord = (record) => {
+  if (!record || typeof record !== "object") return false;
+  if (isSuperAdminRecord(record)) return true;
+
+  if (record.no_hp_terverifikasi === false || record.terverifikasi === false) {
+    return false;
+  }
+  return (
+    record.no_hp_terverifikasi === true ||
+    record.terverifikasi === true ||
+    String(record.status_verifikasi || "")
+      .trim()
+      .toLowerCase() === "terverifikasi"
   );
 };
 
@@ -99,14 +130,13 @@ const validateStrongPassword = (pwd) => {
 
 const sendTokenViaFonnte = async (targetPhone, token) => {
   const fonnteToken =
+    FONNTE_VERIFICATION_TOKEN ||
     process.env.NEXT_PUBLIC_FONNTE_TOKEN ||
     process.env.REACT_APP_FONNTE_TOKEN ||
     "";
 
   if (!fonnteToken) {
-    throw new Error(
-      "Token API Fonnte belum dikonfigurasi (NEXT_PUBLIC_FONNTE_TOKEN)."
-    );
+    throw new Error("Token API Fonnte belum dikonfigurasi.");
   }
 
   const formBody = new URLSearchParams();
@@ -238,7 +268,21 @@ const LoginPage = () => {
   const [loading, setLoading] = useState(false);
 
   const dispatch = useAppDispatch();
-  const { state, loginWithFirebase } = useAppContext();
+  const contextValue = useAppContext();
+  const { state, loginWithFirebase, logout } = contextValue;
+
+  const clearUnverifiedSession = () => {
+    if (typeof logout === "function") {
+      logout();
+    } else {
+      dispatch({ type: "LOGOUT" });
+      dispatch({ type: "SET_USER", payload: null });
+    }
+    localStorage.removeItem("app_user");
+    localStorage.removeItem("app_user_level");
+    localStorage.removeItem("app_user_permissions");
+    localStorage.removeItem("userId");
+  };
 
   const handleInputChange = (e) => {
     setFormData({
@@ -327,7 +371,9 @@ const LoginPage = () => {
     const userMatches = usersSnap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
       .filter((u) => {
-        const uVariants = getPhoneVariants(u.hp || u.no_hp || u.no_telepon);
+        const uVariants = getPhoneVariants(
+          u.hp || u.no_hp || u.no_telepon || u.username
+        );
         for (const v of variants) {
           if (uVariants.has(v)) return true;
         }
@@ -349,6 +395,57 @@ const LoginPage = () => {
     };
   };
 
+  const checkUserPhoneVerifiedInFirebase = async (identifier, loggedInUser) => {
+    if (isSuperAdminRecord(loggedInUser)) {
+      return true;
+    }
+
+    if (
+      loggedInUser?.no_hp_terverifikasi === false ||
+      loggedInUser?.terverifikasi === false
+    ) {
+      return false;
+    }
+
+    if (isPhoneVerifiedRecord(loggedInUser)) {
+      return true;
+    }
+
+    const variants = getPhoneVariants(identifier);
+    const usersSnap = await getDocs(collection(db, "users"));
+
+    const matchedUsers = usersSnap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((u) => {
+        if (
+          loggedInUser?.id !== undefined &&
+          loggedInUser?.id !== null &&
+          String(u.id) === String(loggedInUser.id)
+        ) {
+          return true;
+        }
+        if (
+          loggedInUser?.username &&
+          String(u.username || "").trim() === String(loggedInUser.username).trim()
+        ) {
+          return true;
+        }
+        const uVariants = getPhoneVariants(
+          u.hp || u.no_hp || u.no_telepon || u.username
+        );
+        for (const v of variants) {
+          if (uVariants.has(v)) return true;
+        }
+        return false;
+      });
+
+    if (matchedUsers.length === 0) {
+      return false;
+    }
+
+    return matchedUsers.some((u) => isPhoneVerifiedRecord(u));
+  };
+
   const saveVerifiedPasswordForPhone = async (rawPhone, newPassword) => {
     const variants = getPhoneVariants(rawPhone);
     const normalizedPhone = normalizePhoneNumber(rawPhone);
@@ -362,7 +459,9 @@ const LoginPage = () => {
 
     const matchedUsers = usersSnap.docs.filter((d) => {
       const data = d.data() || {};
-      const uVariants = getPhoneVariants(data.hp || data.no_hp || data.username);
+      const uVariants = getPhoneVariants(
+        data.hp || data.no_hp || data.no_telepon || data.username
+      );
       for (const v of variants) {
         if (uVariants.has(v)) return true;
       }
@@ -370,10 +469,14 @@ const LoginPage = () => {
     });
 
     for (const userDocSnap of matchedUsers) {
+      const existingData = userDocSnap.data() || {};
       await updateDoc(doc(db, "users", userDocSnap.id), {
         password: newPassword,
-        hp: userDocSnap.data()?.hp || normalizedPhone,
+        hp: existingData.hp || `0${normalizedPhone.slice(2)}`,
         no_hp_terverifikasi: true,
+        terverifikasi: true,
+        status_verifikasi: "terverifikasi",
+        verifiedAt: now,
         updatedAt: now,
       });
     }
@@ -391,6 +494,8 @@ const LoginPage = () => {
       await updateDoc(doc(db, "wargaData", wargaDocSnap.id), {
         password: newPassword,
         no_hp_terverifikasi: true,
+        terverifikasi: true,
+        verifiedAt: now,
         updatedAt: now,
       });
     }
@@ -408,6 +513,8 @@ const LoginPage = () => {
       await updateDoc(doc(db, "kkData", kkDocSnap.id), {
         password: newPassword,
         no_hp_terverifikasi: true,
+        terverifikasi: true,
+        verifiedAt: now,
         updatedAt: now,
       });
     }
@@ -476,7 +583,7 @@ const LoginPage = () => {
     if (!pwdResult.isConfirmed || !pwdResult.value) return;
 
     Swal.fire({
-      title: "Menyimpan Password...",
+      title: "Menyimpan & Memverifikasi...",
       allowOutsideClick: false,
       didOpen: () => {
         Swal.showLoading();
@@ -488,13 +595,15 @@ const LoginPage = () => {
     await Swal.fire({
       icon: "success",
       title: "Verifikasi No HP Sukses",
-      text: "Verifikasi No HP Sukses",
+      text: "Data akun Anda telah diperbarui menjadi terverifikasi dan siap digunakan untuk login.",
       confirmButtonText: "Kembali ke Login",
     });
 
     setLoginAs("user");
     setFormData({
-      identifier: phoneNumber,
+      identifier: phoneNumber.startsWith("62")
+        ? `0${phoneNumber.slice(2)}`
+        : phoneNumber,
       password: "",
     });
   };
@@ -569,7 +678,7 @@ const LoginPage = () => {
     }
   };
 
-  const handleOpenPhoneVerification = async () => {
+  const handleOpenPhoneVerification = async (prefilledPhone = "") => {
     const phonePopup = await Swal.fire({
       title: "Verifikasi No HP",
       html: `
@@ -578,7 +687,8 @@ const LoginPage = () => {
           <input
             id="swal-phone-input"
             type="tel"
-            placeholder="Contoh: 081234567890 atau 6281234567890"
+            value="${String(prefilledPhone || "").replace(/"/g, "&quot;")}"
+            placeholder="Contoh: 081234567890 atau +6281234567890"
             style="width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:14px"
           />
         </div>
@@ -655,12 +765,46 @@ const LoginPage = () => {
         formData.password
       );
 
+      if (loginAs === "user" && !isSuperAdminRecord(userData)) {
+        const isVerified = await checkUserPhoneVerifiedInFirebase(
+          formData.identifier,
+          userData
+        );
+
+        if (!isVerified) {
+          clearUnverifiedSession();
+
+          const res = await Swal.fire({
+            icon: "warning",
+            title: "No HP Belum Terverifikasi",
+            text: "No HP Anda belum terverifikasi. Anda tidak dapat masuk ke halaman utama sebelum memverifikasi No HP melalui token WhatsApp.",
+            confirmButtonText: "Verifikasi No HP",
+            cancelButtonText: "Tetap di Login",
+            showCancelButton: true,
+            allowOutsideClick: false,
+          });
+
+          clearUnverifiedSession();
+
+          if (res.isConfirmed) {
+            await handleOpenPhoneVerification(
+              formData.identifier || userData?.hp || ""
+            );
+          }
+
+          clearUnverifiedSession();
+          return;
+        }
+      }
+
       const isClientActive = await checkClientSubscriptionActive(
         userData,
         state?.auth
       );
 
       if (!isClientActive) {
+        clearUnverifiedSession();
+
         await Swal.fire({
           icon: "error",
           title: "Langganan Tidak Aktif",
@@ -708,6 +852,31 @@ const LoginPage = () => {
 
       window.location.href = "/dashboard";
     } catch (error) {
+      clearUnverifiedSession();
+
+      if (error?.code === "PHONE_NOT_VERIFIED") {
+        const res = await Swal.fire({
+          icon: "warning",
+          title: "No HP Belum Terverifikasi",
+          text: "No HP Anda belum terverifikasi. Anda tidak dapat masuk ke halaman utama sebelum memverifikasi No HP melalui token WhatsApp.",
+          confirmButtonText: "Verifikasi No HP",
+          cancelButtonText: "Tetap di Login",
+          showCancelButton: true,
+          allowOutsideClick: false,
+        });
+
+        clearUnverifiedSession();
+
+        if (res.isConfirmed) {
+          await handleOpenPhoneVerification(
+            formData.identifier || error?.userData?.hp || ""
+          );
+        }
+
+        clearUnverifiedSession();
+        return;
+      }
+
       const msg = String(error?.message || "");
       const isInactiveClientError =
         msg.toLowerCase().includes("langganan") ||
@@ -735,7 +904,6 @@ const LoginPage = () => {
         className="w-full max-w-md"
       >
         <div className="bg-white rounded-2xl shadow-xl p-8 border border-gray-100">
-          {/* Logo and Title */}
           <div className="text-center mb-8">
             <motion.div
               initial={{ scale: 0 }}
@@ -763,7 +931,6 @@ const LoginPage = () => {
             <p className="text-gray-600">Sistem Informasi RT Terpadu</p>
           </div>
 
-          {/* Login Form */}
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
               <span className="block text-sm font-medium text-gray-700 mb-2">
@@ -901,7 +1068,7 @@ const LoginPage = () => {
             <div className="text-center pt-1">
               <button
                 type="button"
-                onClick={handleOpenPhoneVerification}
+                onClick={() => handleOpenPhoneVerification()}
                 className="text-sm font-medium text-blue-600 hover:text-blue-700 hover:underline cursor-pointer"
               >
                 Verifikasi No HP
