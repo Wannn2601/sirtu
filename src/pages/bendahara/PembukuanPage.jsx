@@ -33,7 +33,7 @@ const PembukaanPage = () => {
   const { lockStatus } = useBendaharaLock();
 
   // 🟢 Token Fonnte sesuai permintaan
-  const FONNTE_TOKEN = "LJTNJ3gWQKY8k9E8ZiLB";
+  const FONNTE_TOKEN = "znnG3G6TfBh2g7z2Hcgf";
 
   const defaultSubRekenings = [
     {

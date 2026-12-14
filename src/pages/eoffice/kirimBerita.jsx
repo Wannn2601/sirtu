@@ -17,7 +17,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 
-const FONNTE_TOKEN = "LJTNJ3gWQKY8k9E8ZiLB";
+const FONNTE_TOKEN = "znnG3G6TfBh2g7z2Hcgf";
 const MAX_CHARS = 200;
 const PAGE_SIZE_OPTIONS = [10, 20, 25, 50];
 

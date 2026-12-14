@@ -48,7 +48,7 @@ const IURKuPage = () => {
   const autoReminderRanRef = useRef(false);
   useBendaharaLock();
 
-  const FONNTE_TOKEN = "qE2iTRKUyAHmGX5erufA";
+  const FONNTE_TOKEN = "znnG3G6TfBh2g7z2Hcgf";
 
   const months = [
     "januari",
