@@ -47,7 +47,7 @@ const getPhoneVariants = (rawPhone) => {
   const plus62 = normalized62 ? `+${normalized62}` : "";
   return new Set(
     [rawPhone, digits, normalized62, local0, plus62]
-      .map((v) => String(v || "").trim())
+      .map((v) => String(v || "").trim().toLowerCase())
       .filter(Boolean)
   );
 };
@@ -426,7 +426,8 @@ const LoginPage = () => {
         }
         if (
           loggedInUser?.username &&
-          String(u.username || "").trim() === String(loggedInUser.username).trim()
+          String(u.username || "").trim().toLowerCase() ===
+            String(loggedInUser.username).trim().toLowerCase()
         ) {
           return true;
         }
@@ -755,12 +756,103 @@ const LoginPage = () => {
     }
   };
 
+  const authenticateUserWithPhoneVariants = async (identifier, password) => {
+    try {
+      return await loginWithFirebase(identifier, password);
+    } catch (primaryError) {
+      if (primaryError?.code === "PHONE_NOT_VERIFIED") {
+        throw primaryError;
+      }
+
+      const inputId = String(identifier || "").trim().toLowerCase();
+      const inputPwd = String(password || "");
+      const variants = getPhoneVariants(identifier);
+
+      const usersSnap = await getDocs(collection(db, "users"));
+      let matchedDoc = null;
+
+      usersSnap.forEach((d) => {
+        if (matchedDoc) return;
+        const data = d.data() || {};
+        const docStatus = String(data.status || "").trim().toLowerCase();
+        if (docStatus !== "aktif") return;
+
+        const docUser = String(data.username || "").trim().toLowerCase();
+        const docIdClient = String(data.id_client || "").trim().toLowerCase();
+        const docPhoneVariants = getPhoneVariants(
+          data.hp || data.no_hp || data.no_telepon || data.username
+        );
+
+        let isIdentifierMatch =
+          (inputId && docUser === inputId) ||
+          (inputId && docIdClient === inputId);
+
+        if (!isIdentifierMatch) {
+          for (const v of variants) {
+            if (docPhoneVariants.has(v) || docUser === v) {
+              isIdentifierMatch = true;
+              break;
+            }
+          }
+        }
+
+        const docPwd = String(data.password ?? "");
+        const isPasswordMatch =
+          docPwd === inputPwd || docPwd.trim() === inputPwd.trim();
+
+        if (isIdentifierMatch && isPasswordMatch) {
+          matchedDoc = { id: d.id, ...data };
+        }
+      });
+
+      if (!matchedDoc) {
+        throw primaryError;
+      }
+
+      const userData = {
+        ...matchedDoc,
+        level: matchedDoc.level || matchedDoc.level_akun || "",
+        level_akun: matchedDoc.level_akun || matchedDoc.level || "",
+        permissions: matchedDoc.permissions || matchedDoc.hak_akses || {},
+        hak_akses: matchedDoc.hak_akses || matchedDoc.permissions || {},
+      };
+
+      const resolvedLevel = userData.level_akun || userData.level || "warga";
+      const resolvedPermissions =
+        userData.hak_akses || userData.permissions || {};
+
+      localStorage.setItem("user", JSON.stringify(userData));
+      dispatch({
+        type: "SET_AUTH",
+        payload: {
+          isAuthenticated: true,
+          user: userData,
+          userLevel: resolvedLevel,
+          userPermissions: resolvedPermissions,
+          idClient: userData.id_client || null,
+          subscriptionStatus: {
+            isValid: true,
+            daysRemaining: 365,
+            message: "",
+          },
+        },
+      });
+      dispatch({
+        type: "UPDATE_USER_PERMISSIONS",
+        payload: resolvedPermissions,
+      });
+      dispatch({ type: "SET_ID_CLIENT", payload: userData.id_client || null });
+
+      return userData;
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setLoading(true);
 
     try {
-      const userData = await loginWithFirebase(
+      const userData = await authenticateUserWithPhoneVariants(
         formData.identifier,
         formData.password
       );
