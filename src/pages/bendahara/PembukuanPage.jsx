@@ -158,17 +158,50 @@ const PembukaanPage = () => {
     const ketuaJabatanTarget = isPkk ? "ketua pkk" : "ketua rt";
     const bendaharaJabatanTarget = isPkk ? "bendahara pkk" : "bendahara rt";
 
-    const ketua = pengurusList.find(
-      (p) =>
-        p.status?.toLowerCase() === "aktif" &&
-        p.jabatan?.toLowerCase().trim() === ketuaJabatanTarget
-    );
+    const ketua = pengurusList.find((p) => {
+      if (p.status?.toLowerCase() !== "aktif") return false;
+      const jabatan = (p.jabatan || "").toLowerCase().trim();
+      const kepengurusan = (
+        p.kepungurusan ||
+        p.kepengurusan ||
+        ""
+      )
+        .toLowerCase()
+        .trim();
 
-    const bendahara = pengurusList.find(
-      (p) =>
-        p.status?.toLowerCase() === "aktif" &&
-        p.jabatan?.toLowerCase().trim() === bendaharaJabatanTarget
-    );
+      if (isPkk) {
+        return (
+          jabatan === ketuaJabatanTarget ||
+          (jabatan.includes("ketua") && kepengurusan === "pkk")
+        );
+      }
+
+      return (
+        jabatan === ketuaJabatanTarget ||
+        jabatan === "pak rt" ||
+        jabatan.includes("pak rt") ||
+        (jabatan.includes("ketua") && kepengurusan === "rt") ||
+        (p.koordinator?.toLowerCase() === "ya" && kepengurusan === "rt")
+      );
+    });
+
+    const bendahara = pengurusList.find((p) => {
+      if (p.status?.toLowerCase() !== "aktif") return false;
+      const jabatan = (p.jabatan || "").toLowerCase().trim();
+      const kepengurusan = (
+        p.kepungurusan ||
+        p.kepengurusan ||
+        ""
+      )
+        .toLowerCase()
+        .trim();
+
+      return (
+        jabatan === bendaharaJabatanTarget ||
+        (jabatan.includes("bendahara") &&
+          kepengurusan === (isPkk ? "pkk" : "rt"))
+      );
+    });
 
     return {
       labelKetua: isPkk ? "Ketua PKK" : "Ketua RT",

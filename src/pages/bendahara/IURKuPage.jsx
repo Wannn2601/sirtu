@@ -13,12 +13,12 @@ const toComparable = (mmDashYYYY) => {
 
 const formatAlamatWarga = (warga) => {
   const alamat = String(warga?.alamat || warga?.alamat_tinggal || "").trim();
-  const blok = String(warga?.blok_hunian || "").trim();
+  // const blok = String(warga?.blok_hunian || "").trim();
   const noRumah = String(warga?.no_rumah || warga?.nomor_rumah || "").trim();
 
   const parts = [];
   if (alamat) parts.push(alamat);
-  if (blok) parts.push(`Blok ${blok}`);
+  // if (blok) parts.push(`Blok ${blok}`);
   if (noRumah) parts.push(`No. ${noRumah}`);
   return parts.join(" ") || "-";
 };

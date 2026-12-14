@@ -71,27 +71,36 @@ const KeuanganPage = () => {
   };
 
   const getPenandatanganInfo = () => {
-    const isPkk = selectedPembukuan === "PKK";
     const labelPengurus =
       selectedPembukuan === "keseluruhan" ? "RT/PKK" : selectedPembukuan;
 
-    const ketua = pengurusList.find(
-      (p) =>
-        p.status?.toLowerCase() === "aktif" &&
-        p.jabatan?.toLowerCase().includes("ketua") &&
-        (selectedPembukuan === "keseluruhan" ||
-          p.jabatan?.toLowerCase().includes(selectedPembukuan.toLowerCase()) ||
-          p.kepungurusan?.toLowerCase() === selectedPembukuan.toLowerCase())
-    );
+    const matchPembukuan = (p) => {
+      if (selectedPembukuan === "keseluruhan") return true;
+      const target = selectedPembukuan.toLowerCase();
+      const kepengurusan = (p.kepungurusan || p.kepengurusan || "").toLowerCase();
+      const jabatan = (p.jabatan || "").toLowerCase();
+      return kepengurusan === target || jabatan.includes(target);
+    };
 
-    const bendahara = pengurusList.find(
-      (p) =>
-        p.status?.toLowerCase() === "aktif" &&
-        p.jabatan?.toLowerCase().includes("bendahara") &&
-        (selectedPembukuan === "keseluruhan" ||
-          p.jabatan?.toLowerCase().includes(selectedPembukuan.toLowerCase()) ||
-          p.kepungurusan?.toLowerCase() === selectedPembukuan.toLowerCase())
-    );
+    const ketua = pengurusList.find((p) => {
+      if (p.status?.toLowerCase() !== "aktif") return false;
+      const jabatan = (p.jabatan || "").toLowerCase();
+      const isKetuaUmum =
+        jabatan.includes("ketua") ||
+        jabatan.includes("pak rt") ||
+        (p.koordinator?.toLowerCase() === "ya" &&
+          (p.kepungurusan || p.kepengurusan || "").toLowerCase() === "rt");
+
+      if (!isKetuaUmum) return false;
+      if (selectedPembukuan === "RT" && jabatan.includes("pak rt")) return true;
+      return matchPembukuan(p);
+    });
+
+    const bendahara = pengurusList.find((p) => {
+      if (p.status?.toLowerCase() !== "aktif") return false;
+      const jabatan = (p.jabatan || "").toLowerCase();
+      return jabatan.includes("bendahara") && matchPembukuan(p);
+    });
 
     return {
       labelKetua: `Ketua ${labelPengurus}`,

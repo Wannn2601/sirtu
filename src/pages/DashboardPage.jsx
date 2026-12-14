@@ -5,7 +5,23 @@ import { motion } from "framer-motion"
 import { Users, Database, Home, Wallet, Building2 } from "lucide-react"
 import { useAppState, useAppContext } from "../contexts/AppContext"
 import { firestoreService } from "../services/firebase"
+import { toKey } from "../utils/helpers"
 import Swal from "sweetalert2"
+
+const MONTH_KEYS = [
+  "januari",
+  "februari",
+  "maret",
+  "april",
+  "mei",
+  "juni",
+  "juli",
+  "agustus",
+  "september",
+  "oktober",
+  "november",
+  "desember",
+]
 
 const safeParseJSON = (raw) => {
   if (!raw) return null
@@ -14,6 +30,36 @@ const safeParseJSON = (raw) => {
   } catch {
     return null
   }
+}
+
+const expandMonthRange = (startKey, endKey) => {
+  const result = []
+  let cursor = startKey
+
+  while (cursor <= endKey) {
+    result.push(cursor)
+    const [y, m] = cursor.split("-")
+    const next = new Date(Number(y), Number(m), 1)
+    cursor = `${next.getFullYear()}-${String(next.getMonth()).padStart(2, "0")}`
+  }
+  return result
+}
+
+const getRewardMonths = (reward) => {
+  if (!reward?.start || !reward?.end) return []
+  const [sM, sY] = String(reward.start).split(":")
+  const [eM, eY] = String(reward.end).split(":")
+  if (!sM || !sY || !eM || !eY) return []
+  const startKey = `${sY}-${sM.padStart(2, "0")}`
+  const endKey = `${eY}-${eM.padStart(2, "0")}`
+  const allMonths = expandMonthRange(startKey, endKey)
+  const count = Number(reward.bebasBulan || 1)
+  return allMonths.slice(Math.max(0, allMonths.length - count))
+}
+
+const isRewardMonth = (monthYM, reward) => {
+  const rewardMonths = getRewardMonths(reward)
+  return rewardMonths.includes(monthYM)
 }
 
 const DashboardPage = () => {
@@ -26,6 +72,9 @@ const DashboardPage = () => {
   const [wargaData, setWargaData] = useState([])
   const [hunianData, setHunianData] = useState([])
   const [laporanKeuanganData, setLaporanKeuanganData] = useState([])
+  const [rewardData, setRewardData] = useState([])
+  const [keringananData, setKeringananData] = useState([])
+  const [iurRates, setIurRates] = useState([])
   const [usersList, setUsersList] = useState([])
   const [storedUser, setStoredUser] = useState(null)
 
@@ -38,14 +87,25 @@ const DashboardPage = () => {
   const loadDashboardData = async () => {
     try {
       setLoadingStats(true)
-      const [kkRes, wargaRes, hunianRes, keuanganRes, usersRes] =
-        await Promise.all([
-          firestoreService.getAll("kkData"),
-          firestoreService.getAll("wargaData"),
-          firestoreService.getAll("hunian"),
-          firestoreService.getAll("laporanKeuangan"),
-          firestoreService.getAll("users"),
-        ])
+      const [
+        kkRes,
+        wargaRes,
+        hunianRes,
+        keuanganRes,
+        usersRes,
+        rewardsRes,
+        keringananRes,
+        ratesRes,
+      ] = await Promise.all([
+        firestoreService.getAll("kkData"),
+        firestoreService.getAll("wargaData"),
+        firestoreService.getAll("hunian"),
+        firestoreService.getAll("laporanKeuangan"),
+        firestoreService.getAll("users"),
+        firestoreService.getAll("rewardSadarIW"),
+        firestoreService.getAll("keringananIUR"),
+        firestoreService.getAll("iurRates"),
+      ])
 
       setKkData(Array.isArray(kkRes) ? kkRes : [])
       setWargaData(Array.isArray(wargaRes) ? wargaRes : [])
@@ -60,6 +120,9 @@ const DashboardPage = () => {
 
       setLaporanKeuanganData(Array.isArray(keuanganRes) ? keuanganRes : [])
       setUsersList(Array.isArray(usersRes) ? usersRes : [])
+      setRewardData(Array.isArray(rewardsRes) ? rewardsRes : [])
+      setKeringananData(Array.isArray(keringananRes) ? keringananRes : [])
+      setIurRates(Array.isArray(ratesRes) ? ratesRes : [])
     } catch (error) {
       console.error("Error loading dashboard stats:", error)
     } finally {
@@ -300,6 +363,196 @@ const DashboardPage = () => {
     const saldoKeuangan =
       totalPenerimaan - totalPengeluaran + saldoKasBulanLalu
 
+    // Piutang IPL Warga: akumulasi tunggakan iuran warga yang belum dibayar
+    const getNominalForMonth = (monthKey, year) => {
+      const monthIndex = MONTH_KEYS.indexOf(monthKey) + 1
+      const key = `${monthIndex}-${year}`
+      const keyZeroPad = `${String(monthIndex).padStart(2, "0")}-${year}`
+
+      let rate = iurRates.find((r) => {
+        const formatted = (r.bulan_berlaku || "").replace(/^(\d{1})-/, "$1-")
+        return (
+          formatted === key ||
+          formatted === keyZeroPad ||
+          (Number(r.bulan) === monthIndex && Number(r.tahun) === year)
+        )
+      })
+
+      if (!rate && iurRates.length > 0) {
+        const sortedRates = [...iurRates].sort((a, b) => {
+          const [mA, yA] = (a.bulan_berlaku || "1-2026").split("-").map(Number)
+          const [mB, yB] = (b.bulan_berlaku || "1-2026").split("-").map(Number)
+          return yA * 12 + mA - (yB * 12 + mB)
+        })
+
+        const validRates = sortedRates.filter((r) => {
+          const [m, y] = (r.bulan_berlaku || "1-2026").split("-").map(Number)
+          return y * 12 + m <= year * 12 + monthIndex
+        })
+
+        rate = validRates.length > 0 ? validRates[validRates.length - 1] : sortedRates[0]
+      }
+
+      return rate ? Number(rate.besaran_iuran) || 0 : 15000
+    }
+
+    const getAdjustedPaymentStatus = (warga, monthKey, year, nominalAmount) => {
+      try {
+        const monthIndex = MONTH_KEYS.indexOf(monthKey) + 1
+        const monthYM = `${year}-${String(monthIndex).padStart(2, "0")}`
+        const namaKK = warga.nama_kepala_keluarga || warga.nama
+        const pembukuan = warga.pembukuan || "RT"
+
+        for (const reward of rewardData) {
+          if ((reward.pembukuan || "").toUpperCase() !== pembukuan.toUpperCase())
+            continue
+          if (
+            !reward.kepalaWarga ||
+            !namaKK ||
+            reward.kepalaWarga.toLowerCase() !== namaKK.toLowerCase()
+          )
+            continue
+
+          const [sM, sY] = String(reward.start || "").split(":")
+          const [eM, eY] = String(reward.end || "").split(":")
+          if (!sM || !sY || !eM || !eY) continue
+          const startKey = `${sY}-${sM.padStart(2, "0")}`
+          const endKey = `${eY}-${eM.padStart(2, "0")}`
+
+          if (startKey <= monthYM && monthYM <= endKey) {
+            if (isRewardMonth(monthYM, reward)) {
+              return { status: "reward", amount: 0 }
+            }
+          }
+        }
+
+        for (const k of keringananData) {
+          if ((k.pembukuan || "").toUpperCase() !== pembukuan.toUpperCase())
+            continue
+          if (
+            !k.kepalaWarga ||
+            !namaKK ||
+            k.kepalaWarga.toLowerCase() !== namaKK.toLowerCase()
+          )
+            continue
+
+          const kStart = toKey(k.start)
+          const kEnd = toKey(k.end)
+          if (!kStart || !kEnd) continue
+
+          if (kStart <= monthYM && monthYM <= kEnd) {
+            if (k.jenis === "PEMBEBASAN" || k.jenis === "PENGHAPUSAN") {
+              return { status: k.jenis, amount: 0 }
+            }
+
+            if (k.jenis === "KERINGANAN") {
+              let amount = nominalAmount
+              if (k.bentuk === "rupiah") {
+                amount = Math.max(0, nominalAmount - (k.potongan || 0))
+              } else {
+                amount = Math.max(
+                  0,
+                  nominalAmount * (1 - (k.persen || 0) / 100),
+                )
+              }
+              return { status: "keringanan", amount }
+            }
+          }
+        }
+
+        return null
+      } catch (err) {
+        console.error("Error adjustment:", err)
+        return null
+      }
+    }
+
+    const currentRealYear = today.getFullYear()
+    const currentRealMonth = today.getMonth() + 1
+
+    const piutangIplWarga = Array.isArray(kkData)
+      ? kkData.reduce((sumAllWarga, w) => {
+          let totalTunggakanWarga = 0
+
+          MONTH_KEYS.forEach((monthKey, index) => {
+            const monthNumber = index + 1
+            const raw = w[`payments_${selectedYear}`]?.[monthKey] || null
+            const nominal = getNominalForMonth(monthKey, selectedYear)
+
+            const base = {
+              amount: raw?.amount ?? nominal,
+              originalAmount: nominal,
+              status: raw?.status ?? "belum_bayar",
+              isReward: false,
+              isPembebasan: false,
+              isPenghapusan: false,
+              isKeringanan: false,
+            }
+
+            const adj = getAdjustedPaymentStatus(
+              w,
+              monthKey,
+              selectedYear,
+              nominal,
+            )
+
+            if (adj) {
+              base.amount = adj.amount
+              if (adj.status === "reward") {
+                base.isReward = true
+                base.status = "reward"
+                base.amount = 0
+                base.originalAmount = nominal
+              } else if (adj.status === "PEMBEBASAN") {
+                base.isPembebasan = true
+                base.status = "bebas"
+                base.amount = 0
+              } else if (adj.status === "PENGHAPUSAN") {
+                base.isPenghapusan = true
+                base.status = "hapus"
+                base.amount = 0
+              } else if (adj.status === "keringanan") {
+                base.isKeringanan = true
+                base.status = "keringanan"
+              }
+            } else {
+              base.status = raw?.status ?? "belum_bayar"
+              base.amount =
+                raw?.status === "lunas" ? raw?.amount ?? nominal : nominal
+            }
+
+            const nominalRate =
+              base.originalAmount || getNominalForMonth(monthKey, selectedYear)
+            const isFutureMonthInCurrentYear =
+              selectedYear === currentRealYear && monthNumber > currentRealMonth
+            const isPastOrCurrentYear = selectedYear <= currentRealYear
+
+            if (base.isPembebasan || base.isPenghapusan || base.isReward) {
+              return
+            }
+
+            if (base.isKeringanan) {
+              if (
+                base.status !== "lunas" &&
+                (isPastOrCurrentYear || !isFutureMonthInCurrentYear)
+              ) {
+                totalTunggakanWarga += base.amount > 0 ? base.amount : nominalRate
+              }
+              return
+            }
+
+            if (
+              base.status !== "lunas" &&
+              (isPastOrCurrentYear || !isFutureMonthInCurrentYear)
+            ) {
+              totalTunggakanWarga += nominalRate
+            }
+          })
+
+          return sumAllWarga + totalTunggakanWarga
+        }, 0)
+      : 0
+
     return {
       jumlahKKTerdata,
       jmlKKTetap,
@@ -312,8 +565,17 @@ const DashboardPage = () => {
       peruntuk_kost,
       peruntuk_kantor,
       saldoKeuangan,
+      piutangIplWarga,
     }
-  }, [kkData, wargaData, hunianData, laporanKeuanganData])
+  }, [
+    kkData,
+    wargaData,
+    hunianData,
+    laporanKeuanganData,
+    rewardData,
+    keringananData,
+    iurRates,
+  ])
 
   return (
     <div className="space-y-6">
@@ -495,6 +757,16 @@ const DashboardPage = () => {
                   ? "..."
                   : `Rp. ${formatRupiahNumber(metrics.saldoKeuangan)},-`}
               </p>
+              <div className="pt-2 text-sm text-gray-700">
+                <p>
+                  Piutang IPL Warga :{" "}
+                  <span className="font-semibold text-rose-600">
+                    {loadingStats
+                      ? "..."
+                      : `Rp. ${formatRupiahNumber(metrics.piutangIplWarga)},-`}
+                  </span>
+                </p>
+              </div>
               {/* <p className="text-xs text-gray-500 pt-2">
                 IV. Saldo Kas (I - II) + III
               </p> */}

@@ -164,7 +164,8 @@ const DataKKPage = () => {
     return null;
   })();
 
-  const canManageAccountLevelAndPassword = isAllowedManageLevelAndPassword(activeUser);
+  const canManageAccountLevelAndPassword =
+    isAllowedManageLevelAndPassword(activeUser);
 
   const createInitialFormData = () => {
     const today = new Date();
@@ -211,12 +212,12 @@ const DataKKPage = () => {
 
   const formatAlamatLengkap = (kk) => {
     const alamat = String(kk?.alamat || "").trim();
-    const blok = String(kk?.blok_hunian || "").trim();
+    // const blok = String(kk?.blok_hunian || "").trim();
     const noRumah = String(kk?.no_rumah || "").trim();
 
     const parts = [];
     if (alamat) parts.push(alamat);
-    if (blok) parts.push(`Blok ${blok}`);
+    // if (blok) parts.push(`Blok ${blok}`);
     if (noRumah) parts.push(`No. ${noRumah}`);
     return parts.join(" ") || "-";
   };
@@ -1462,23 +1463,21 @@ const DataKKPage = () => {
       [`Filter Status KK: ${statusFilter}`],
       [],
       [
-        "No.",
-        "Alamat",
-        "Nama KK",
+        "No",
+        "Nama Kepala Keluarga",
         "Nomor KK",
-        "No HP/ WA KK",
-        "Status",
-        "Level Akses",
+        "Alamat",
+        "Nomor HP",
+        "Status Penduduk",
         "Keterangan",
       ],
       ...sortedData.map((kk, idx) => [
         idx + 1,
-        formatAlamatLengkap(kk),
         kk.nama_kepala_keluarga || "-",
         kk.nomor_kk || "-",
+        formatAlamatLengkap(kk),
         kk.no_hp || "-",
         kk.status_kk || "-",
-        kk.level_akses || "Warga",
         kk.keterangan || "",
       ]),
       [],
@@ -1494,12 +1493,11 @@ const DataKKPage = () => {
     const worksheet = XLSX.utils.aoa_to_sheet(rows);
     worksheet["!cols"] = [
       { wch: 6 },
-      { wch: 36 },
       { wch: 24 },
       { wch: 22 },
+      { wch: 36 },
       { wch: 18 },
-      { wch: 16 },
-      { wch: 16 },
+      { wch: 18 },
       { wch: 24 },
     ];
 
@@ -1544,12 +1542,11 @@ const DataKKPage = () => {
 
     const tableBody = sortedData.map((kk, idx) => [
       idx + 1,
-      formatAlamatLengkap(kk),
       kk.nama_kepala_keluarga || "-",
       kk.nomor_kk || "-",
+      formatAlamatLengkap(kk),
       kk.no_hp || "-",
       kk.status_kk || "-",
-      kk.level_akses || "Warga",
       kk.keterangan || "-",
     ]);
 
@@ -1557,13 +1554,12 @@ const DataKKPage = () => {
       startY: 30,
       head: [
         [
-          "No.",
-          "Alamat",
-          "Nama KK",
+          "No",
+          "Nama Kepala Keluarga",
           "Nomor KK",
-          "No HP/ WA KK",
-          "Status",
-          "Level Akses",
+          "Alamat",
+          "Nomor HP",
+          "Status Penduduk",
           "Keterangan",
         ],
       ],
@@ -1572,13 +1568,12 @@ const DataKKPage = () => {
       headStyles: { fillColor: [30, 64, 175], textColor: 255 },
       columnStyles: {
         0: { cellWidth: 12, halign: "center" },
-        1: { cellWidth: 65 },
-        2: { cellWidth: 44 },
-        3: { cellWidth: 38 },
+        1: { cellWidth: 44 },
+        2: { cellWidth: 38 },
+        3: { cellWidth: 68 },
         4: { cellWidth: 30 },
-        5: { cellWidth: 24 },
-        6: { cellWidth: 26 },
-        7: { cellWidth: 30 },
+        5: { cellWidth: 28 },
+        6: { cellWidth: 36 },
       },
     });
 
@@ -2127,7 +2122,9 @@ const DataKKPage = () => {
             type="text"
             value={
               addressSearchTerm ||
-              (formData.alamat ? `${formData.alamat} No. ${formData.no_rumah}` : "")
+              (formData.alamat
+                ? `${formData.alamat} No. ${formData.no_rumah}`
+                : "")
             }
             onChange={(e) => {
               setAddressSearchTerm(e.target.value);
