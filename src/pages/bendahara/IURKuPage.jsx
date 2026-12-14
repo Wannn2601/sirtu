@@ -6,6 +6,50 @@ import Swal from "sweetalert2";
 import { firestoreService } from "../../services/firebase";
 import { useBendaharaLock } from "../../hooks/use-bendahara-lock";
 
+const KATEGORI_OPTIONS = [
+  "Tempat Tinggal",
+  "Tempat Usaha",
+  "Kantor",
+  "Kos/Perseorangan",
+];
+
+const DEFAULT_KATEGORI = "Tempat Tinggal";
+
+const normalizeKategori = (rawKategori) => {
+  const cleaned = String(rawKategori || "")
+    .trim()
+    .toLowerCase();
+
+  if (!cleaned) return DEFAULT_KATEGORI;
+
+  const matched = KATEGORI_OPTIONS.find(
+    (opt) => opt.toLowerCase() === cleaned
+  );
+  if (matched) return matched;
+
+  if (
+    cleaned.includes("kos") ||
+    cleaned.includes("perseorangan") ||
+    cleaned.includes("kontrakan")
+  ) {
+    return "Kos/Perseorangan";
+  }
+  if (cleaned.includes("usaha") || cleaned.includes("toko") || cleaned.includes("warung")) {
+    return "Tempat Usaha";
+  }
+  if (cleaned.includes("kantor") || cleaned.includes("instansi")) {
+    return "Kantor";
+  }
+  if (cleaned.includes("tinggal") || cleaned.includes("rumah") || cleaned.includes("hunian")) {
+    return "Tempat Tinggal";
+  }
+
+  return DEFAULT_KATEGORI;
+};
+
+const resolveWargaKategori = (warga) =>
+  normalizeKategori(warga?.kategori || warga?.kategori_akun);
+
 const toComparable = (mmDashYYYY) => {
   const [mm, yyyy] = mmDashYYYY.split("-");
   return Number(`${yyyy}${mm.padStart(2, "0")}`);
@@ -13,12 +57,10 @@ const toComparable = (mmDashYYYY) => {
 
 const formatAlamatWarga = (warga) => {
   const alamat = String(warga?.alamat || warga?.alamat_tinggal || "").trim();
-  // const blok = String(warga?.blok_hunian || "").trim();
   const noRumah = String(warga?.no_rumah || warga?.nomor_rumah || "").trim();
 
   const parts = [];
   if (alamat) parts.push(alamat);
-  // if (blok) parts.push(`Blok ${blok}`);
   if (noRumah) parts.push(`No. ${noRumah}`);
   return parts.join(" ") || "-";
 };
@@ -32,6 +74,7 @@ const formatIndonesianList = (items) => {
 
 const IURKuPage = () => {
   const [searchTerm, setSearchTerm] = useState("");
+  const [selectedKategori, setSelectedKategori] = useState("Keseluruhan");
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
@@ -95,6 +138,24 @@ const IURKuPage = () => {
     desember: "des",
   };
 
+  const pickRateForKategori = (candidates, kategori) => {
+    if (!Array.isArray(candidates) || candidates.length === 0) return null;
+    const targetCat = normalizeKategori(kategori).toLowerCase();
+
+    const exactCatRate = candidates.find(
+      (r) =>
+        String(r.kategori || r.kategori_akun || "")
+          .trim()
+          .toLowerCase() === targetCat
+    );
+    if (exactCatRate) return exactCatRate;
+
+    const generalRate = candidates.find(
+      (r) => !String(r.kategori || r.kategori_akun || "").trim()
+    );
+    return generalRate || candidates[0];
+  };
+
   const getNominalForMonthWithContext = (
     wargaId,
     month,
@@ -119,18 +180,20 @@ const IURKuPage = () => {
     const monthKey = `${String(monthIndex).padStart(2, "0")}-${year}`;
     const monthKeyComparable = toComparable(monthKey);
 
+    const currentWarga = (citizens || []).find((w) => w.id === wargaId);
+    const wargaKategori = resolveWargaKategori(currentWarga);
+
     const applicableRates = (rates || [])
       .map((r) => ({
         ...r,
-        comp: toComparable(r.bulan_berlaku.padStart(7, "0")),
+        comp: toComparable(String(r.bulan_berlaku || "").padStart(7, "0")),
       }))
       .filter((r) => r.comp <= monthKeyComparable)
       .sort((a, b) => b.comp - a.comp);
 
-    const latestRate = applicableRates[0];
+    const latestRate = pickRateForKategori(applicableRates, wargaKategori);
     const baseAmount = latestRate ? Number(latestRate.besaran_iuran) : 0;
 
-    const currentWarga = (citizens || []).find((w) => w.id === wargaId);
     const paymentsByYear = currentWarga
       ? currentWarga[`payments_${year}`] || {}
       : {};
@@ -148,6 +211,7 @@ const IURKuPage = () => {
           originalAmount: baseAmount,
           status: "belum_bayar",
           type: "normal",
+          kategori: wargaKategori,
         };
       }
     }
@@ -216,6 +280,7 @@ const IURKuPage = () => {
       originalAmount: baseAmount,
       status,
       type,
+      kategori: wargaKategori,
       isReward: isRewardFlag,
       isPembebasan: type === "pembebasan",
       isPenghapusan: type === "penghapusan",
@@ -242,7 +307,6 @@ const IURKuPage = () => {
     );
   };
 
-  // Hitung tunggakan bulan-bulan sebelumnya + tagihan bulan yang akan jatuh tempo (tgl 1)
   const buildReminderSummaryForWarga = (
     warga,
     citizens = wargaData,
@@ -252,9 +316,8 @@ const IURKuPage = () => {
   ) => {
     const pembukuan = warga?.pembukuan || "RT";
     const year = refDate.getFullYear();
-    const currentMonthIdx = refDate.getMonth(); // 0 = Jan ... 11 = Des
+    const currentMonthIdx = refDate.getMonth();
 
-    // Bulan berikutnya yang akan jatuh tempo tanggal 1
     const nextMonthDate = new Date(year, currentMonthIdx + 1, 1);
     const nextMonthIdx = nextMonthDate.getMonth();
     const nextYear = nextMonthDate.getFullYear();
@@ -283,7 +346,6 @@ const IURKuPage = () => {
       ? nextNominal.amount
       : nextNominal.originalAmount || 0;
 
-    // Kumpulkan bulan yang belum dibayar pada tahun berjalan sampai bulan saat ini
     const unpaidItems = [];
     let unpaidTotal = 0;
 
@@ -365,7 +427,6 @@ const IURKuPage = () => {
     };
   };
 
-  // Cek apakah hari ini < 3 hari sebelum tanggal 1 bulan berikutnya (misal tgl 29, 30, 31)
   const isWithinThreeDaysBeforeFirst = (refDate = new Date()) => {
     const year = refDate.getFullYear();
     const month = refDate.getMonth();
@@ -459,6 +520,7 @@ const IURKuPage = () => {
       await firestoreService.add("waReminders", {
         warga_id: warga.id,
         nama_kk: warga.nama_kepala_keluarga || warga.nama || "Warga",
+        kategori: resolveWargaKategori(warga),
         no_hp: targetPhone,
         mode: "otomatis",
         bulan_depan: summary.nextMonthLabel,
@@ -492,6 +554,7 @@ const IURKuPage = () => {
       const normalizedCitizens = (kkData || []).map((w) => ({
         ...w,
         id: w.id || w.id_warga || w.docId || w.uid,
+        kategori: resolveWargaKategori(w),
       }));
 
       setWargaData(normalizedCitizens);
@@ -728,6 +791,7 @@ const IURKuPage = () => {
           newIurRecords.push({
             warga_id: citizen.id_warga,
             nama_kk: citizen.nama_kepala_keluarga || citizen.nama,
+            kategori: resolveWargaKategori(citizen),
             alamat: formatAlamatWarga(citizen),
             tahun: selectedYear,
             payments: payments,
@@ -795,6 +859,7 @@ const IURKuPage = () => {
     return wargaData
       .map((warga) => {
         const pembukuan = warga.pembukuan || "RT";
+        const kategori = resolveWargaKategori(warga);
         const mergedPayments = {};
 
         months.forEach((month) => {
@@ -834,6 +899,7 @@ const IURKuPage = () => {
         return {
           id: warga.id,
           nama_kk: warga.nama_kepala_keluarga || warga.nama,
+          kategori,
           no_hp:
             warga.no_hp ||
             warga.whatsapp ||
@@ -848,18 +914,29 @@ const IURKuPage = () => {
           payments: mergedPayments,
         };
       })
-      .filter(
-        (item) =>
-          item.tahun === selectedYear &&
-          (item.nama_kk?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            item.alamat?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            item.blok_hunian
-              ?.toLowerCase()
-              .includes(searchTerm.toLowerCase()) ||
-            String(item.no_rumah || "")
-              .toLowerCase()
-              .includes(searchTerm.toLowerCase()))
-      )
+      .filter((item) => {
+        if (item.tahun !== selectedYear) return false;
+
+        if (
+          selectedKategori !== "Keseluruhan" &&
+          normalizeKategori(item.kategori) !== selectedKategori
+        ) {
+          return false;
+        }
+
+        const q = searchTerm.trim().toLowerCase();
+        if (!q) return true;
+
+        return (
+          item.nama_kk?.toLowerCase().includes(q) ||
+          item.kategori?.toLowerCase().includes(q) ||
+          item.alamat?.toLowerCase().includes(q) ||
+          item.blok_hunian?.toLowerCase().includes(q) ||
+          String(item.no_rumah || "")
+            .toLowerCase()
+            .includes(q)
+        );
+      })
       .sort((a, b) => {
         const blokA = String(a.blok_hunian || "").trim();
         const blokB = String(b.blok_hunian || "").trim();
@@ -882,7 +959,15 @@ const IURKuPage = () => {
           "id"
         );
       });
-  }, [wargaData, iurRates, selectedYear, searchTerm, rewardData, keringananData]);
+  }, [
+    wargaData,
+    iurRates,
+    selectedYear,
+    selectedKategori,
+    searchTerm,
+    rewardData,
+    keringananData,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredData.length / itemsPerPage));
   const startIndex = (currentPage - 1) * itemsPerPage;
@@ -962,6 +1047,7 @@ const IURKuPage = () => {
         await firestoreService.add("waReminders", {
           warga_id: warga.id,
           nama_kk: warga.nama_kepala_keluarga || warga.nama || "Warga",
+          kategori: resolveWargaKategori(warga),
           no_hp: phone,
           mode: modeLabel,
           bulan_depan: summary.nextMonthLabel,
@@ -996,7 +1082,14 @@ const IURKuPage = () => {
   };
 
   const handleSendReminderAllWarga = async () => {
-    const candidates = wargaData.filter((w) => {
+    const basePool =
+      selectedKategori === "Keseluruhan"
+        ? wargaData
+        : wargaData.filter(
+            (w) => resolveWargaKategori(w) === selectedKategori
+          );
+
+    const candidates = basePool.filter((w) => {
       const sum = buildReminderSummaryForWarga(
         w,
         wargaData,
@@ -1018,7 +1111,7 @@ const IURKuPage = () => {
 
     const confirm = await Swal.fire({
       title: "Kirim WA Pengingat ke Semua Warga?",
-      text: `Pesan pengingat akan dikirimkan ke ${candidates.length} warga yang memiliki tagihan/tunggakan iuran.`,
+      text: `Pesan pengingat akan dikirimkan ke ${candidates.length} warga (${selectedKategori}) yang memiliki tagihan/tunggakan iuran.`,
       icon: "question",
       showCancelButton: true,
       confirmButtonText: "Ya, Kirim Semua",
@@ -1275,6 +1368,7 @@ const IURKuPage = () => {
           id_sub_rekening_kegiatan: "1.2",
           jenis_pembukuan: "Penerimaan",
           kategori: "kas_rt",
+          kategori_akun: resolveWargaKategori(row),
           no_arsip: generatedNoArsip,
           pembukuan: pembukuanType,
           penerimaan: totalPenerimaanForWarga,
@@ -1671,8 +1765,8 @@ const IURKuPage = () => {
       </div>
 
       <div className="bg-white rounded-lg shadow-sm border p-4 space-y-4">
-        <div className="flex flex-col sm:flex-row gap-4">
-          <div className="flex-1">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Tahun Buku
             </label>
@@ -1682,14 +1776,36 @@ const IURKuPage = () => {
                 setSelectedYear(Number.parseInt(e.target.value));
                 setCurrentPage(1);
               }}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
             >
               <option value={2024}>2024</option>
               <option value={2025}>2025</option>
               <option value={2026}>2026</option>
             </select>
           </div>
-          <div className="flex-1">
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Kategori
+            </label>
+            <select
+              value={selectedKategori}
+              onChange={(e) => {
+                setSelectedKategori(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white"
+            >
+              <option value="Keseluruhan">Keseluruhan</option>
+              {KATEGORI_OPTIONS.map((kat) => (
+                <option key={kat} value={kat}>
+                  {kat}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Cari Data
             </label>
@@ -1697,7 +1813,7 @@ const IURKuPage = () => {
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4" />
               <input
                 type="text"
-                placeholder="Cari nama KK, blok, no. rumah, atau alamat..."
+                placeholder="Cari nama KK, kategori, blok, no. rumah, atau alamat..."
                 value={searchTerm}
                 onChange={(e) => {
                   setSearchTerm(e.target.value);
@@ -1808,6 +1924,12 @@ const IURKuPage = () => {
                 </th>
                 <th
                   rowSpan={2}
+                  className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase border border-gray-300 min-w-[150px]"
+                >
+                  Kategori
+                </th>
+                <th
+                  rowSpan={2}
                   className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase border border-gray-300 min-w-[260px]"
                 >
                   Alamat
@@ -1855,6 +1977,11 @@ const IURKuPage = () => {
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300 font-medium min-w-[160px] whitespace-normal break-words">
                       {row.nama_kk}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300 min-w-[150px] whitespace-nowrap">
+                      <span className="inline-flex px-2.5 py-1 text-xs font-medium rounded-full bg-slate-100 text-slate-800 border border-slate-200">
+                        {row.kategori}
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300 min-w-[260px] whitespace-normal break-words">
                       {row.alamat}

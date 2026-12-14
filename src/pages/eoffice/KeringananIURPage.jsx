@@ -114,6 +114,7 @@ export default function KeringananIURPage() {
     persen: "", // percent
     start: "", // mm:yyyy
     end: "",
+    keterangan: "",
     docName: "",
     docDataUrl: "",
   });
@@ -202,7 +203,7 @@ export default function KeringananIURPage() {
             if (!q) return true;
             const hay = `${r?.kepalaWarga || ""} ${r?.alamat || ""} ${
               r?.jenis || ""
-            }`;
+            } ${r?.keterangan || ""}`;
             return hay.toLowerCase().includes(q.toLowerCase());
           })
           .sort((a, b) => (a.date > b.date ? -1 : 1));
@@ -238,6 +239,7 @@ export default function KeringananIURPage() {
       persen: "",
       start: "",
       end: "",
+      keterangan: "",
       docName: "",
       docDataUrl: "",
     });
@@ -257,6 +259,7 @@ export default function KeringananIURPage() {
       persen: row.persen ? String(row.persen) : "",
       start: row.start || "",
       end: row.end || "",
+      keterangan: row.keterangan || "",
       docName: row.docName || "",
       docDataUrl: row.docDataUrl || "",
     });
@@ -285,7 +288,6 @@ export default function KeringananIURPage() {
     const selectedName = e.target.value;
     setForm((s) => ({ ...s, kepalaWarga: selectedName }));
 
-    // Find warga from kkData (not wargaDataList which might be different)
     const selectedWarga = wargaDataList.find(
       (w) => w.nama_kepala_keluarga === selectedName
     );
@@ -309,7 +311,6 @@ export default function KeringananIURPage() {
         return "Isi nilai potongan rupiah.";
       if (data.bentuk === "persen" && !data.persen)
         return "Isi nilai prosentase.";
-      // Periode bebas; validation of paid status happens elsewhere
     } else if (data.jenis === "PEMBEBASAN") {
       const startKey = toKey(data.start);
       if (startKey <= yKey)
@@ -328,6 +329,7 @@ export default function KeringananIURPage() {
     e.preventDefault();
     const payload = {
       ...form,
+      keterangan: String(form.keterangan || "").trim(),
       potongan: form.potongan ? Number(form.potongan) : null,
       persen: form.persen ? Number(form.persen) : null,
       wilayah,
@@ -511,19 +513,20 @@ export default function KeringananIURPage() {
               <th className="p-3 font-semibold">Jenis Keringanan</th>
               <th className="p-3 font-semibold">Periode Keringanan</th>
               <th className="p-3 font-semibold">Iuran Wajib</th>
+              <th className="p-3 font-semibold">Keterangan</th>
               <th className="p-3 font-semibold">Aksi</th>
             </tr>
           </thead>
           <tbody>
             {loading ? (
               <tr>
-                <td className="p-3" colSpan={7}>
+                <td className="p-3" colSpan={8}>
                   Memuat...
                 </td>
               </tr>
             ) : paged.length === 0 ? (
               <tr>
-                <td className="p-3" colSpan={7}>
+                <td className="p-3" colSpan={8}>
                   Belum ada data.
                 </td>
               </tr>
@@ -541,6 +544,7 @@ export default function KeringananIURPage() {
                     {row.start} - {row.end || "-"}
                   </td>
                   <td className="p-3">{row.pembukuan}</td>
+                  <td className="p-3">{row.keterangan || "-"}</td>
                   <td className="p-3 flex gap-2">
                     <button
                       className="px-3 py-1.5 rounded border hover:bg-muted transition disabled:opacity-50"
@@ -806,6 +810,21 @@ export default function KeringananIURPage() {
                       );
                     })}
                   </select>
+                </div>
+
+                <div className="flex flex-col md:col-span-2">
+                  <label className="text-sm mb-1 font-medium">
+                    Keterangan
+                  </label>
+                  <textarea
+                    rows={2}
+                    className="border rounded px-2 py-1.5 bg-background"
+                    placeholder="Masukkan keterangan (opsional)"
+                    value={form.keterangan}
+                    onChange={(e) =>
+                      setForm((s) => ({ ...s, keterangan: e.target.value }))
+                    }
+                  />
                 </div>
 
                 <div className="flex flex-col md:col-span-2">

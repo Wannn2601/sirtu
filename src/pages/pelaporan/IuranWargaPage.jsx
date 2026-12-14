@@ -1,8 +1,64 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
+import { FileSpreadsheet, FileText } from "lucide-react";
+import * as XLSX from "xlsx";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 import { firestoreService } from "../../services/firebase";
 import { toKey } from "../../utils/helpers";
+
+const KATEGORI_OPTIONS = [
+  "Tempat Tinggal",
+  "Tempat Usaha",
+  "Kantor",
+  "Kos/Perseorangan",
+];
+
+const DEFAULT_KATEGORI = "Tempat Tinggal";
+
+const normalizeKategori = (rawKategori) => {
+  const cleaned = String(rawKategori || "")
+    .trim()
+    .toLowerCase();
+
+  if (!cleaned) return DEFAULT_KATEGORI;
+
+  const matched = KATEGORI_OPTIONS.find(
+    (opt) => opt.toLowerCase() === cleaned
+  );
+  if (matched) return matched;
+
+  if (
+    cleaned.includes("kos") ||
+    cleaned.includes("perseorangan") ||
+    cleaned.includes("kontrakan")
+  ) {
+    return "Kos/Perseorangan";
+  }
+  if (
+    cleaned.includes("usaha") ||
+    cleaned.includes("toko") ||
+    cleaned.includes("warung")
+  ) {
+    return "Tempat Usaha";
+  }
+  if (cleaned.includes("kantor") || cleaned.includes("instansi")) {
+    return "Kantor";
+  }
+  if (
+    cleaned.includes("tinggal") ||
+    cleaned.includes("rumah") ||
+    cleaned.includes("hunian")
+  ) {
+    return "Tempat Tinggal";
+  }
+
+  return DEFAULT_KATEGORI;
+};
+
+const resolveWargaKategori = (warga) =>
+  normalizeKategori(warga?.kategori || warga?.kategori_akun);
 
 const IuranWargaPage = () => {
   const [wargaData, setWargaData] = useState([]);
@@ -11,6 +67,7 @@ const IuranWargaPage = () => {
   const [pengurusList, setPengurusList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+  const [selectedKategori, setSelectedKategori] = useState("Keseluruhan");
   const [reportType, setReportType] = useState("keseluruhan");
   const [selectedWarga, setSelectedWarga] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -45,6 +102,36 @@ const IuranWargaPage = () => {
     loadAllData();
   }, []);
 
+  const months = [
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "Mei",
+    "Jun",
+    "Jul",
+    "Agustus",
+    "Sept",
+    "Okt",
+    "Nov",
+    "Des",
+  ];
+
+  const monthKeys = [
+    "januari",
+    "februari",
+    "maret",
+    "april",
+    "mei",
+    "juni",
+    "juli",
+    "agustus",
+    "september",
+    "oktober",
+    "november",
+    "desember",
+  ];
+
   const getPenandatanganInfo = () => {
     const bendahara = pengurusList.find(
       (p) =>
@@ -56,12 +143,30 @@ const IuranWargaPage = () => {
     };
   };
 
-  const getNominalForMonth = (monthKey, year) => {
+  const pickRateForKategori = (candidates, kategori) => {
+    if (!Array.isArray(candidates) || candidates.length === 0) return null;
+    const targetCat = normalizeKategori(kategori).toLowerCase();
+
+    const exactCatRate = candidates.find(
+      (r) =>
+        String(r.kategori || r.kategori_akun || "")
+          .trim()
+          .toLowerCase() === targetCat
+    );
+    if (exactCatRate) return exactCatRate;
+
+    const generalRate = candidates.find(
+      (r) => !String(r.kategori || r.kategori_akun || "").trim()
+    );
+    return generalRate || candidates[0];
+  };
+
+  const getNominalForMonth = (monthKey, year, kategori = DEFAULT_KATEGORI) => {
     const monthIndex = monthKeys.indexOf(monthKey) + 1;
     const key = `${monthIndex}-${year}`;
     const keyZeroPad = `${String(monthIndex).padStart(2, "0")}-${year}`;
 
-    let rate = iurRates.find((r) => {
+    const matchingRates = iurRates.filter((r) => {
       const formatted = (r.bulan_berlaku || "").replace(/^(\d{1})-/, "$1-");
       return (
         formatted === key ||
@@ -69,6 +174,8 @@ const IuranWargaPage = () => {
         (Number(r.bulan) === monthIndex && Number(r.tahun) === year)
       );
     });
+
+    let rate = pickRateForKategori(matchingRates, kategori);
 
     if (!rate && iurRates.length > 0) {
       const sortedRates = [...iurRates].sort((a, b) => {
@@ -83,9 +190,13 @@ const IuranWargaPage = () => {
       });
 
       if (validRates.length > 0) {
-        rate = validRates[validRates.length - 1];
+        const maxYM = validRates[validRates.length - 1].bulan_berlaku;
+        const sameMonthPool = validRates.filter(
+          (r) => r.bulan_berlaku === maxYM
+        );
+        rate = pickRateForKategori(sameMonthPool, kategori);
       } else {
-        rate = sortedRates[0];
+        rate = pickRateForKategori(sortedRates, kategori);
       }
     }
 
@@ -122,6 +233,47 @@ const IuranWargaPage = () => {
     const rewardMonths = getRewardMonths(reward);
     return rewardMonths.includes(monthYM);
   }
+
+  const getKeteranganKeringananWarga = (warga, year) => {
+    const namaKK = String(warga?.nama_kepala_keluarga || warga?.nama || "")
+      .trim()
+      .toLowerCase();
+    const pembukuan = String(warga?.pembukuan || "RT").toUpperCase();
+
+    const matchedList = (keringananData || []).filter((k) => {
+      if ((k.pembukuan || "").toUpperCase() !== pembukuan) return false;
+      if (
+        k.kepalaWarga &&
+        String(k.kepalaWarga).trim().toLowerCase() !== namaKK
+      ) {
+        return false;
+      }
+
+      const kStart = toKey(k.start);
+      const kEnd = toKey(k.end);
+      const yFromStart = kStart ? kStart.slice(0, 4) : "";
+      const yFromEnd = kEnd ? kEnd.slice(0, 4) : "";
+      const yFromDate = (k.date || "").slice(0, 4);
+
+      const yrStr = String(year);
+      if (yFromStart && yFromEnd) {
+        return yFromStart <= yrStr && yrStr <= yFromEnd;
+      }
+      if (yFromStart) return yFromStart === yrStr;
+      if (yFromDate) return yFromDate === yrStr;
+      return true;
+    });
+
+    const notes = matchedList
+      .map((k) => String(k.keterangan || "").trim())
+      .filter(Boolean);
+
+    if (notes.length > 0) {
+      return [...new Set(notes)].join("; ");
+    }
+
+    return "-";
+  };
 
   const getAdjustedPaymentStatus = (warga, monthKey, year, nominalAmount) => {
     try {
@@ -184,43 +336,12 @@ const IuranWargaPage = () => {
     }
   };
 
-  const months = [
-    "Jan",
-    "Feb",
-    "Mar",
-    "Apr",
-    "Mei",
-    "Jun",
-    "Jul",
-    "Agustus",
-    "Sept",
-    "Okt",
-    "Nov",
-    "Des",
-  ];
-
-  const monthKeys = [
-    "januari",
-    "februari",
-    "maret",
-    "april",
-    "mei",
-    "juni",
-    "juli",
-    "agustus",
-    "september",
-    "oktober",
-    "november",
-    "desember",
-  ];
-
+  // Bagian alamat: blok tidak ditampilkan
   const formatAlamat = (data) => {
     const alamat = String(data.alamat || "").trim();
-    const blok = String(data.blok_hunian || "").trim();
     const noRumah = String(data.no_rumah || data.nomor_rumah || "").trim();
     const parts = [];
     if (alamat) parts.push(alamat);
-    if (blok) parts.push(`Blok ${blok}`);
     if (noRumah) parts.push(`No. ${noRumah}`);
     return parts.join(" ") || "-";
   };
@@ -230,11 +351,16 @@ const IuranWargaPage = () => {
 
     return wargaData.map((w) => {
       const pembukuan = w.pembukuan || "RT";
+      const kategori = resolveWargaKategori(w);
+      const keteranganKeringanan = getKeteranganKeringananWarga(
+        w,
+        selectedYear
+      );
       const payments = {};
 
       monthKeys.forEach((monthKey) => {
         const raw = w[`payments_${selectedYear}`]?.[monthKey] || null;
-        const nominal = getNominalForMonth(monthKey, selectedYear);
+        const nominal = getNominalForMonth(monthKey, selectedYear, kategori);
 
         const base = {
           amount: raw?.amount ?? nominal,
@@ -285,9 +411,11 @@ const IuranWargaPage = () => {
       return {
         id: w.id,
         nama_kk: w.nama_kepala_keluarga || w.nama,
+        kategori,
         alamat: formatAlamat(w),
         blok_hunian: w.blok_hunian || "",
         no_rumah: w.no_rumah || w.nomor_rumah || "",
+        keterangan_keringanan: keteranganKeringanan,
         tahun: selectedYear,
         payments,
         pembukuan,
@@ -309,7 +437,8 @@ const IuranWargaPage = () => {
         const monthNumber = index + 1;
         const p = item.payments[monthKey];
         const nominalRate =
-          p.originalAmount || getNominalForMonth(monthKey, selectedYear);
+          p.originalAmount ||
+          getNominalForMonth(monthKey, selectedYear, item.kategori);
 
         const isFutureMonthInCurrentYear =
           selectedYear === currentRealYear && monthNumber >= currentRealMonth;
@@ -348,14 +477,25 @@ const IuranWargaPage = () => {
   const filteredData = useMemo(() => {
     return enrichData
       .filter((item) => {
-        const search = searchTerm.toLowerCase();
+        if (
+          selectedKategori !== "Keseluruhan" &&
+          normalizeKategori(item.kategori) !== selectedKategori
+        ) {
+          return false;
+        }
+
+        const search = searchTerm.trim().toLowerCase();
         const matchesSearch =
+          !search ||
           (item.nama_kk || "").toLowerCase().includes(search) ||
+          (item.kategori || "").toLowerCase().includes(search) ||
           (item.alamat || "").toLowerCase().includes(search) ||
+          (item.keterangan_keringanan || "").toLowerCase().includes(search) ||
           (item.blok_hunian || "").toLowerCase().includes(search) ||
           String(item.no_rumah || "")
             .toLowerCase()
             .includes(search);
+
         const matchesWarga =
           reportType === "keseluruhan" || item.nama_kk === selectedWarga;
         return matchesSearch && matchesWarga;
@@ -383,7 +523,13 @@ const IuranWargaPage = () => {
           { sensitivity: "base" }
         );
       });
-  }, [enrichData, searchTerm, reportType, selectedWarga]);
+  }, [
+    enrichData,
+    selectedKategori,
+    searchTerm,
+    reportType,
+    selectedWarga,
+  ]);
 
   const totalPages = Math.ceil(filteredData.length / itemsPerPage);
   const startIndex = (currentPage - 1) * itemsPerPage;
@@ -426,6 +572,198 @@ const IuranWargaPage = () => {
     return "X";
   };
 
+  const handleDownloadExcel = () => {
+    const isPerWarga = reportType === "per_warga";
+    const targetRows = isPerWarga
+      ? filteredData.filter((item) => item.nama_kk === selectedWarga)
+      : filteredData;
+
+    const rows = [
+      [`LAPORAN IURAN WAJIB WARGA TAHUN ${selectedYear}`],
+      [`Kategori: ${selectedKategori}`],
+      [`Per: ${new Date().toLocaleDateString("id-ID")}`],
+      [],
+      isPerWarga
+        ? [
+            "No",
+            "Tahun",
+            "Nama KK",
+            "Kategori",
+            "Alamat",
+            ...months,
+            "Jml Tunggakan",
+            "Pembebasan",
+            "Keringanan",
+            "Total Dibayar",
+            "Keterangan",
+          ]
+        : [
+            "No",
+            "Nama KK",
+            "Kategori",
+            "Alamat",
+            ...months,
+            "Jml Tunggakan",
+            "Pembebasan",
+            "Keringanan",
+            "Total Dibayar",
+            "Keterangan",
+          ],
+      ...targetRows.map((item, idx) => {
+        const monthCells = monthKeys.map((mk) =>
+          getPaymentStatusSymbol(item.payments?.[mk] || { status: "belum_bayar" })
+        );
+        const commonTail = [
+          item.total_tunggakan,
+          item.pembebasan,
+          item.keringanan,
+          item.total_dibayar,
+          item.keterangan_keringanan || "-",
+        ];
+
+        if (isPerWarga) {
+          return [
+            idx + 1,
+            item.tahun,
+            item.nama_kk || "-",
+            item.kategori || DEFAULT_KATEGORI,
+            item.alamat || "-",
+            ...monthCells,
+            ...commonTail,
+          ];
+        }
+
+        return [
+          idx + 1,
+          item.nama_kk || "-",
+          item.kategori || DEFAULT_KATEGORI,
+          item.alamat || "-",
+          ...monthCells,
+          ...commonTail,
+        ];
+      }),
+    ];
+
+    const worksheet = XLSX.utils.aoa_to_sheet(rows);
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Laporan Iuran");
+    XLSX.writeFile(
+      workbook,
+      `Laporan_Iuran_Warga_${selectedYear}_${selectedKategori.replace(
+        /[^a-zA-Z0-9]/g,
+        "_"
+      )}.xlsx`
+    );
+  };
+
+  const handleDownloadPDF = () => {
+    const isPerWarga = reportType === "per_warga";
+    const targetRows = isPerWarga
+      ? filteredData.filter((item) => item.nama_kk === selectedWarga)
+      : filteredData;
+
+    const docPdf = new jsPDF({
+      orientation: "landscape",
+      unit: "mm",
+      format: "a4",
+    });
+
+    docPdf.setFontSize(13);
+    docPdf.setFont("helvetica", "bold");
+    docPdf.text(
+      `LAPORAN IURAN WAJIB WARGA TAHUN ${selectedYear}`,
+      148.5,
+      14,
+      { align: "center" }
+    );
+
+    docPdf.setFontSize(9.5);
+    docPdf.setFont("helvetica", "normal");
+    docPdf.text(
+      `Kategori: ${selectedKategori} | Per: ${new Date().toLocaleDateString(
+        "id-ID"
+      )}`,
+      14,
+      22
+    );
+
+    const headRow = isPerWarga
+      ? [
+          "No",
+          "Thn",
+          "Nama KK",
+          "Kategori",
+          "Alamat",
+          ...months,
+          "Tunggakan",
+          "Bebas",
+          "Ringan",
+          "Dibayar",
+          "Keterangan",
+        ]
+      : [
+          "No",
+          "Nama KK",
+          "Kategori",
+          "Alamat",
+          ...months,
+          "Tunggakan",
+          "Bebas",
+          "Ringan",
+          "Dibayar",
+          "Keterangan",
+        ];
+
+    const bodyRows = targetRows.map((item, idx) => {
+      const monthCells = monthKeys.map((mk) =>
+        getPaymentStatusSymbol(item.payments?.[mk] || { status: "belum_bayar" })
+      );
+      const commonTail = [
+        formatCurrency(item.total_tunggakan),
+        formatCurrency(item.pembebasan),
+        formatCurrency(item.keringanan),
+        formatCurrency(item.total_dibayar),
+        item.keterangan_keringanan || "-",
+      ];
+
+      if (isPerWarga) {
+        return [
+          idx + 1,
+          item.tahun,
+          item.nama_kk || "-",
+          item.kategori || DEFAULT_KATEGORI,
+          item.alamat || "-",
+          ...monthCells,
+          ...commonTail,
+        ];
+      }
+
+      return [
+        idx + 1,
+        item.nama_kk || "-",
+        item.kategori || DEFAULT_KATEGORI,
+        item.alamat || "-",
+        ...monthCells,
+        ...commonTail,
+      ];
+    });
+
+    autoTable(docPdf, {
+      startY: 26,
+      head: [headRow],
+      body: bodyRows,
+      styles: { fontSize: 7.5, cellPadding: 1.5 },
+      headStyles: { fillColor: [30, 41, 59], textColor: 255 },
+    });
+
+    docPdf.save(
+      `Laporan_Iuran_Warga_${selectedYear}_${selectedKategori.replace(
+        /[^a-zA-Z0-9]/g,
+        "_"
+      )}.pdf`
+    );
+  };
+
   const renderPaginationFooter = () => (
     <div className="mt-6 px-6 py-4 bg-white border border-slate-200 rounded-xl shadow-sm flex flex-col sm:flex-row justify-between items-center gap-4">
       <div className="flex items-center gap-3 text-sm text-slate-600">
@@ -464,6 +802,7 @@ const IuranWargaPage = () => {
 
       <div className="flex items-center gap-2">
         <button
+          type="button"
           onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
           disabled={currentPage === 1}
           className="px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium bg-white text-slate-700 hover:bg-slate-50 transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-sm"
@@ -474,6 +813,7 @@ const IuranWargaPage = () => {
           {currentPage} / {totalPages || 1}
         </div>
         <button
+          type="button"
           onClick={() =>
             setCurrentPage((prev) => Math.min(prev + 1, totalPages))
           }
@@ -494,7 +834,7 @@ const IuranWargaPage = () => {
             LAPORAN IURAN WAJIB WARGA TAHUN {selectedYear}
           </h2>
           <h3 className="text-base font-semibold text-indigo-600 mt-1">
-            RT 05 RW 08 KELURAHAN PADANGSARI
+            RT 05 RW 08 KELURAHAN PADANGSARI ({selectedKategori})
           </h3>
           <p className="text-xs text-slate-400 mt-1">
             Per: {new Date().toLocaleDateString("id-ID")}
@@ -519,7 +859,13 @@ const IuranWargaPage = () => {
                 </th>
                 <th
                   rowSpan={2}
-                  className="px-4 py-3 font-semibold text-xs tracking-wider border-r border-slate-700 min-w-[260px]"
+                  className="px-4 py-3 font-semibold text-xs tracking-wider border-r border-slate-700 min-w-[140px]"
+                >
+                  Kategori
+                </th>
+                <th
+                  rowSpan={2}
+                  className="px-4 py-3 font-semibold text-xs tracking-wider border-r border-slate-700 min-w-[240px]"
                 >
                   Alamat
                 </th>
@@ -551,11 +897,17 @@ const IuranWargaPage = () => {
                 </th>
                 <th
                   rowSpan={2}
-                  className="px-4 py-3 font-semibold text-center text-xs tracking-wider"
+                  className="px-4 py-3 font-semibold text-center text-xs tracking-wider border-r border-slate-700"
                 >
                   Total
                   <br />
                   Dibayar
+                </th>
+                <th
+                  rowSpan={2}
+                  className="px-4 py-3 font-semibold text-center text-xs tracking-wider min-w-[180px]"
+                >
+                  Keterangan
                 </th>
               </tr>
               <tr className="bg-slate-800 text-slate-200 text-xs">
@@ -581,7 +933,10 @@ const IuranWargaPage = () => {
                   <td className="px-4 py-3 font-semibold text-slate-900 border-r border-slate-200 min-w-[160px] whitespace-normal break-words">
                     {item.nama_kk}
                   </td>
-                  <td className="px-4 py-3 text-slate-600 text-xs border-r border-slate-200 min-w-[260px] whitespace-normal break-words">
+                  <td className="px-4 py-3 text-xs font-medium text-slate-700 border-r border-slate-200 min-w-[140px] whitespace-nowrap">
+                    {item.kategori}
+                  </td>
+                  <td className="px-4 py-3 text-slate-600 text-xs border-r border-slate-200 min-w-[240px] whitespace-normal break-words">
                     {item.alamat}
                   </td>
                   {monthKeys.map((monthKey) => {
@@ -608,8 +963,11 @@ const IuranWargaPage = () => {
                   <td className="px-4 py-3 text-right text-amber-600 border-r border-slate-200">
                     {formatCurrency(item.keringanan)}
                   </td>
-                  <td className="px-4 py-3 text-right font-bold text-emerald-600 bg-emerald-50/30">
+                  <td className="px-4 py-3 text-right font-bold text-emerald-600 border-r border-slate-200 bg-emerald-50/30">
                     {formatCurrency(item.total_dibayar)}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-700 min-w-[180px] whitespace-normal break-words">
+                    {item.keterangan_keringanan || "-"}
                   </td>
                 </tr>
               ))}
@@ -666,13 +1024,21 @@ const IuranWargaPage = () => {
             </p>
           </div>
 
-          <div className="mb-6 p-4 bg-slate-50 rounded-xl border border-slate-200 flex flex-col sm:flex-row justify-between gap-2">
+          <div className="mb-6 p-4 bg-slate-50 rounded-xl border border-slate-200 flex flex-col sm:flex-row justify-between gap-4">
             <div>
               <p className="text-xs text-slate-500 uppercase tracking-wider font-semibold">
                 Nama Kepala Keluarga
               </p>
               <p className="text-base font-bold text-slate-900 mt-0.5">
                 {selectedWargaData.nama_kk}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-500 uppercase tracking-wider font-semibold">
+                Kategori
+              </p>
+              <p className="text-sm font-semibold text-slate-800 mt-0.5">
+                {selectedWargaData.kategori}
               </p>
             </div>
             <div>
@@ -729,11 +1095,17 @@ const IuranWargaPage = () => {
                   </th>
                   <th
                     rowSpan={2}
-                    className="px-4 py-3 font-semibold text-center text-xs tracking-wider"
+                    className="px-4 py-3 font-semibold text-center text-xs tracking-wider border-r border-slate-700"
                   >
                     Total
                     <br />
                     Dibayar
+                  </th>
+                  <th
+                    rowSpan={2}
+                    className="px-4 py-3 font-semibold text-center text-xs tracking-wider min-w-[180px]"
+                  >
+                    Keterangan
                   </th>
                 </tr>
                 <tr className="bg-slate-800 text-slate-200 text-xs">
@@ -779,8 +1151,11 @@ const IuranWargaPage = () => {
                   <td className="px-4 py-3 text-right text-amber-600 border-r border-slate-200">
                     {formatCurrency(selectedWargaData.keringanan)}
                   </td>
-                  <td className="px-4 py-3 text-right font-bold text-emerald-600 bg-emerald-50/30">
+                  <td className="px-4 py-3 text-right font-bold text-emerald-600 border-r border-slate-200 bg-emerald-50/30">
                     {formatCurrency(selectedWargaData.total_dibayar)}
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-700 min-w-[180px] whitespace-normal break-words">
+                    {selectedWargaData.keterangan_keringanan || "-"}
                   </td>
                 </tr>
               </tbody>
@@ -823,6 +1198,27 @@ const IuranWargaPage = () => {
             secara transparan
           </p>
         </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={handleDownloadExcel}
+            disabled={loading || filteredData.length === 0}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 disabled:opacity-50 transition-colors text-sm font-semibold shadow-sm cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            Download Excel
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadPDF}
+            disabled={loading || filteredData.length === 0}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-rose-600 text-white rounded-xl hover:bg-rose-700 disabled:opacity-50 transition-colors text-sm font-semibold shadow-sm cursor-pointer"
+          >
+            <FileText className="w-4 h-4" />
+            Download PDF
+          </button>
+        </div>
       </div>
 
       {loading ? (
@@ -832,7 +1228,7 @@ const IuranWargaPage = () => {
         </div>
       ) : (
         <>
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 items-end">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
                 Tahun Buku
@@ -848,6 +1244,27 @@ const IuranWargaPage = () => {
                 {[2023, 2024, 2025, 2026].map((year) => (
                   <option key={year} value={year}>
                     {year}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                Kategori
+              </label>
+              <select
+                value={selectedKategori}
+                onChange={(e) => {
+                  setSelectedKategori(e.target.value);
+                  setCurrentPage(1);
+                }}
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm font-medium text-slate-800"
+              >
+                <option value="Keseluruhan">Keseluruhan</option>
+                {KATEGORI_OPTIONS.map((kat) => (
+                  <option key={kat} value={kat}>
+                    {kat}
                   </option>
                 ))}
               </select>
@@ -871,7 +1288,7 @@ const IuranWargaPage = () => {
               </select>
             </div>
 
-            {reportType === "per_warga" && (
+            {reportType === "per_warga" ? (
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
                   Nama Warga
@@ -893,15 +1310,33 @@ const IuranWargaPage = () => {
                   ))}
                 </select>
               </div>
+            ) : (
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                  Cari Data
+                </label>
+                <input
+                  type="text"
+                  placeholder="Cari nama KK, kategori, alamat, atau keterangan..."
+                  value={searchTerm}
+                  onChange={(e) => {
+                    setSearchTerm(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm text-slate-800"
+                />
+              </div>
             )}
+          </div>
 
-            <div>
+          {reportType === "per_warga" && (
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
               <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
                 Cari Data
               </label>
               <input
                 type="text"
-                placeholder="Cari nama KK, blok, no. rumah, atau alamat..."
+                placeholder="Cari nama KK, kategori, alamat, atau keterangan..."
                 value={searchTerm}
                 onChange={(e) => {
                   setSearchTerm(e.target.value);
@@ -910,7 +1345,7 @@ const IuranWargaPage = () => {
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm text-slate-800"
               />
             </div>
-          </div>
+          )}
 
           {reportType === "keseluruhan"
             ? renderKeseluruhanTable()

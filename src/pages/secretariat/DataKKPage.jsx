@@ -26,6 +26,13 @@ import autoTable from "jspdf-autotable";
 import { firestoreService } from "../../services/firebase";
 import { useAppState } from "../../contexts/AppContext";
 
+const KATEGORI_AKUN_OPTIONS = [
+  "Tempat Tinggal",
+  "Tempat Usaha",
+  "Kantor",
+  "Kos/Perseorangan",
+];
+
 const LEVEL_AKSES_OPTIONS = [
   "Ketua RT",
   "Ketua PKK",
@@ -185,6 +192,7 @@ const DataKKPage = () => {
       tanggal_terbit: tanggalDaftar,
       tanggal_daftar: tanggalDaftar,
       tanggal_pindah: tanggalPindah,
+      kategori: "Tempat Tinggal",
       level_akses: "Warga",
       password: "",
       ulang_password: "",
@@ -212,12 +220,10 @@ const DataKKPage = () => {
 
   const formatAlamatLengkap = (kk) => {
     const alamat = String(kk?.alamat || "").trim();
-    // const blok = String(kk?.blok_hunian || "").trim();
     const noRumah = String(kk?.no_rumah || "").trim();
 
     const parts = [];
     if (alamat) parts.push(alamat);
-    // if (blok) parts.push(`Blok ${blok}`);
     if (noRumah) parts.push(`No. ${noRumah}`);
     return parts.join(" ") || "-";
   };
@@ -398,6 +404,7 @@ const DataKKPage = () => {
 
   const upsertUserFromKK = async ({
     namaKepalaKeluarga,
+    kategori,
     levelAkses,
     password,
     noHp,
@@ -408,6 +415,7 @@ const DataKKPage = () => {
   }) => {
     const namaClean = String(namaKepalaKeluarga || "").trim();
     const hpClean = String(noHp || "").trim();
+    const kategoriLabel = String(kategori || "Tempat Tinggal").trim();
     const levelLabel = String(levelAkses || "Warga").trim();
     const levelLower = levelLabel.toLowerCase();
     const alamatLengkap = formatAlamatLengkap(kkRecord);
@@ -502,6 +510,7 @@ const DataKKPage = () => {
         alamat: alamatLengkap,
         kepala_keluarga: namaClean,
         nama_pemilik_akun: namaClean,
+        kategori: kategoriLabel,
         level_akun: levelLabel,
         level: levelLower,
         hp: hpClean,
@@ -541,6 +550,7 @@ const DataKKPage = () => {
       alamat: alamatLengkap,
       kepala_keluarga: namaClean,
       nama_pemilik_akun: namaClean,
+      kategori: kategoriLabel,
       level_akun: levelLabel,
       level: levelLower,
       createdAt: now,
@@ -1034,6 +1044,7 @@ const DataKKPage = () => {
 
       if (isCreating) {
         const newIdKK = `KK${Date.now()}`;
+        const resolvedKategori = formData.kategori || "Tempat Tinggal";
         const newKKPayload = {
           nomor_kk: formData.nomor_kk,
           no_hp: formData.no_hp || "",
@@ -1045,6 +1056,7 @@ const DataKKPage = () => {
           tanggal_terbit: formData.tanggal_terbit,
           tanggal_daftar_kk: formData.tanggal_daftar,
           tanggal_pindah: formData.tanggal_pindah || null,
+          kategori: resolvedKategori,
           level_akses: formData.level_akses || "Warga",
           password: trimmedPwd,
           keterangan: formData.keterangan || "",
@@ -1070,6 +1082,7 @@ const DataKKPage = () => {
 
         const linkedUserDocId = await upsertUserFromKK({
           namaKepalaKeluarga: finalNamaKepala,
+          kategori: resolvedKategori,
           levelAkses: formData.level_akses || "Warga",
           password: trimmedPwd,
           noHp: formData.no_hp || "",
@@ -1090,6 +1103,10 @@ const DataKKPage = () => {
           now,
         });
       } else {
+        const resolvedKategori = canManageAccountLevelAndPassword
+          ? formData.kategori || editingKK.kategori || "Tempat Tinggal"
+          : editingKK.kategori || "Tempat Tinggal";
+
         const resolvedLevelAkses = canManageAccountLevelAndPassword
           ? formData.level_akses || editingKK.level_akses || "Warga"
           : editingKK.level_akses || "Warga";
@@ -1110,6 +1127,7 @@ const DataKKPage = () => {
           tanggal_terbit: formData.tanggal_terbit,
           tanggal_daftar_kk: formData.tanggal_daftar,
           tanggal_pindah: formData.tanggal_pindah || null,
+          kategori: resolvedKategori,
           level_akses: resolvedLevelAkses,
           password: resolvedPassword,
           keterangan: formData.keterangan || "",
@@ -1135,6 +1153,7 @@ const DataKKPage = () => {
         if (canManageAccountLevelAndPassword) {
           linkedUserDocId = await upsertUserFromKK({
             namaKepalaKeluarga: finalNamaKepala,
+            kategori: resolvedKategori,
             levelAkses: resolvedLevelAkses,
             password: trimmedPwd || undefined,
             noHp: formData.no_hp || "",
@@ -1260,6 +1279,12 @@ const DataKKPage = () => {
 
     setEditingWarga(matchedWarga);
 
+    const rawKategori =
+      kk.kategori || matchedUser?.kategori || "Tempat Tinggal";
+    const validKategori = KATEGORI_AKUN_OPTIONS.includes(rawKategori)
+      ? rawKategori
+      : "Tempat Tinggal";
+
     const baseForm = createInitialFormData();
     setFormData({
       ...baseForm,
@@ -1277,6 +1302,7 @@ const DataKKPage = () => {
       tanggal_daftar:
         kk.tanggal_daftar_kk || matchedWarga?.tanggal_register || "",
       tanggal_pindah: kk.tanggal_pindah || "",
+      kategori: validKategori,
       level_akses:
         kk.level_akses || matchedUser?.level_akun || matchedUser?.level || "Warga",
       password: "",
@@ -1901,7 +1927,26 @@ const DataKKPage = () => {
 
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">
-            Level Akses
+            Kategori
+          </label>
+          <select
+            value={formData.kategori || "Tempat Tinggal"}
+            onChange={(e) =>
+              setFormData({ ...formData, kategori: e.target.value })
+            }
+            className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
+          >
+            {KATEGORI_AKUN_OPTIONS.map((kat) => (
+              <option key={kat} value={kat}>
+                {kat}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            Level User
           </label>
           <select
             value={formData.level_akses || "Warga"}
@@ -1953,7 +1998,7 @@ const DataKKPage = () => {
           </div>
         </div>
 
-        <div className="md:col-span-2">
+        <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">
             Ulang Password {isEdit ? "(Kosongkan jika tidak diubah)" : ""}
           </label>
@@ -3106,6 +3151,14 @@ const DataKKPage = () => {
                   >
                     {selectedKK.status_kk}
                   </span>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Kategori
+                  </label>
+                  <p className="text-gray-900">
+                    {selectedKK.kategori || "Tempat Tinggal"}
+                  </p>
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">
