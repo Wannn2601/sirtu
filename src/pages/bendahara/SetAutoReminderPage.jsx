@@ -152,6 +152,7 @@ const SetAutoReminderPage = () => {
   const [rewardData, setRewardData] = useState([]);
   const [keringananData, setKeringananData] = useState([]);
   const [iurRates, setIurRates] = useState([]);
+  const [userData, setUserData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [savingSchedule, setSavingSchedule] = useState(false);
@@ -172,15 +173,26 @@ const SetAutoReminderPage = () => {
   const loadAllData = async () => {
     try {
       setLoading(true);
-      const [kkResult, rewards, keringanan, rates, schedules] =
+      const userId = localStorage.getItem("userId") || "1";
+
+      const [kkResult, rewards, keringanan, rates, schedules, usersList] =
         await Promise.all([
           firestoreService.getAll("kkData"),
           firestoreService.getAll("rewardSadarIW"),
           firestoreService.getAll("keringananIUR"),
           firestoreService.getAll("iurRates"),
           firestoreService.getAll("autoReminderSchedule").catch(() => []),
+          firestoreService.getAll("users").catch(() => []),
         ]);
 
+      const currentUser =
+        (usersList || []).find((u) => u.id?.toString() === userId) ||
+        (usersList || []).find(
+          (u) => u.level === "superadmin" && u.status === "aktif"
+        ) ||
+        null;
+
+      setUserData(currentUser);
       setWargaData(kkResult || []);
       setRewardData(rewards || []);
       setKeringananData(keringanan || []);
@@ -390,6 +402,20 @@ const SetAutoReminderPage = () => {
       const noHp = resolveWargaPhone(w);
       const hasPhone = Boolean(noHp);
 
+      const rtVal = String(
+        w?.rt || w?.RT || userData?.rt || userData?.RT || "-"
+      ).trim();
+      const rwVal = String(
+        w?.rw || w?.RW || userData?.rw || userData?.RW || "-"
+      ).trim();
+      const kelurahanVal = String(
+        w?.kelurahan ||
+          w?.Kelurahan ||
+          userData?.kelurahan ||
+          userData?.Kelurahan ||
+          "-"
+      ).trim();
+
       let totalTunggakan = 0;
       const tunggakanBulan = [];
 
@@ -450,7 +476,7 @@ const SetAutoReminderPage = () => {
       });
 
       const bulanLabel = MONTH_LABELS_ID[maxMonthIdx] || "Desember";
-      const pesanWa = `Izin reminder pembayaran IPL. Berdasarkan pencatatan keuangan s.d. ${bulanLabel} ${selectedYear} Bpk/Ibu ${nama} terdapat kewajiban IPL sebesar Rp. ${formatNominalPlain(
+      const pesanWa = `Izin reminder pembayaran IPL. Berdasarkan pencatatan keuangan s.d. ${bulanLabel} ${selectedYear} Bpk/Ibu ${nama} terdapat kewajiban IPL RT ${rtVal} RW ${rwVal} KEL.${kelurahanVal} sebesar Rp. ${formatNominalPlain(
         totalTunggakan
       )},-. Mohon berkenan segera melakukan pembayaran, hubungi bendahara untuk info lebih lanjut. Abaikan pesan ini, jika Bapak/Ibu/Sdr sudah melakukan pembayaran. Terima kasih.`;
 
@@ -470,6 +496,7 @@ const SetAutoReminderPage = () => {
     });
   }, [
     wargaData,
+    userData,
     selectedYear,
     selectedMonthIndex,
     rewardData,
