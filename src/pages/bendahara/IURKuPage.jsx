@@ -34,13 +34,21 @@ const normalizeKategori = (rawKategori) => {
   ) {
     return "Kos/Perseorangan";
   }
-  if (cleaned.includes("usaha") || cleaned.includes("toko") || cleaned.includes("warung")) {
+  if (
+    cleaned.includes("usaha") ||
+    cleaned.includes("toko") ||
+    cleaned.includes("warung")
+  ) {
     return "Tempat Usaha";
   }
   if (cleaned.includes("kantor") || cleaned.includes("instansi")) {
     return "Kantor";
   }
-  if (cleaned.includes("tinggal") || cleaned.includes("rumah") || cleaned.includes("hunian")) {
+  if (
+    cleaned.includes("tinggal") ||
+    cleaned.includes("rumah") ||
+    cleaned.includes("hunian")
+  ) {
     return "Tempat Tinggal";
   }
 
@@ -49,6 +57,15 @@ const normalizeKategori = (rawKategori) => {
 
 const resolveWargaKategori = (warga) =>
   normalizeKategori(warga?.kategori || warga?.kategori_akun);
+
+const resolveWargaPhone = (warga) =>
+  String(
+    warga?.no_hp ||
+      warga?.whatsapp ||
+      warga?.telepon ||
+      warga?.no_telepon ||
+      ""
+  ).trim();
 
 const toComparable = (mmDashYYYY) => {
   const [mm, yyyy] = mmDashYYYY.split("-");
@@ -65,12 +82,17 @@ const formatAlamatWarga = (warga) => {
   return parts.join(" ") || "-";
 };
 
-const formatIndonesianList = (items) => {
+const formatBulanList = (items) => {
   if (!Array.isArray(items) || items.length === 0) return "";
-  if (items.length === 1) return items[0];
-  if (items.length === 2) return `${items[0]} dan ${items[1]}`;
-  return `${items.slice(0, -1).join(", ")}, dan ${items[items.length - 1]}`;
+  return items.join(", ");
 };
+
+const escapeHtml = (str) =>
+  String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 
 const IURKuPage = () => {
   const [searchTerm, setSearchTerm] = useState("");
@@ -121,6 +143,21 @@ const IURKuPage = () => {
     "Okt",
     "Nov",
     "Des",
+  ];
+
+  const monthLabelsFull = [
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
   ];
 
   const shortMonthNames = {
@@ -307,49 +344,25 @@ const IURKuPage = () => {
     );
   };
 
+  // Hanya bulan berjalan (bulan ini) dan bulan sebelumnya yang belum dibayar (tidak pernah bulan depan)
   const buildReminderSummaryForWarga = (
     warga,
     citizens = wargaData,
     rates = iurRates,
     keringananList = keringananData,
-    refDate = new Date()
+    refDate = new Date(),
+    targetYear = selectedYear
   ) => {
     const pembukuan = warga?.pembukuan || "RT";
-    const year = refDate.getFullYear();
-    const currentMonthIdx = refDate.getMonth();
-
-    const nextMonthDate = new Date(year, currentMonthIdx + 1, 1);
-    const nextMonthIdx = nextMonthDate.getMonth();
-    const nextYear = nextMonthDate.getFullYear();
-    const nextMonthName = months[nextMonthIdx];
-    const nextShortYear = String(nextYear).slice(-2);
-    const nextMonthLabel = `${nextMonthName}'${nextShortYear}`;
-
-    const nextNominal = getNominalForMonthWithContext(
-      warga.id,
-      nextMonthName,
-      nextYear,
-      pembukuan,
-      "payment",
-      citizens,
-      rates,
-      keringananList
-    );
-
-    const isNextExempt =
-      nextNominal.isReward ||
-      nextNominal.isPembebasan ||
-      nextNominal.isPenghapusan;
-    const nextAmount = isNextExempt
-      ? 0
-      : nextNominal.amount > 0
-      ? nextNominal.amount
-      : nextNominal.originalAmount || 0;
+    const year = Number(targetYear) || refDate.getFullYear();
+    const isCurrentYear = year === refDate.getFullYear();
+    const maxMonthIdx = isCurrentYear ? refDate.getMonth() : 11;
 
     const unpaidItems = [];
+    const unpaidMonthLabels = [];
     let unpaidTotal = 0;
 
-    for (let mIdx = 0; mIdx <= currentMonthIdx; mIdx++) {
+    for (let mIdx = 0; mIdx <= maxMonthIdx; mIdx++) {
       const mName = months[mIdx];
       const paymentsByYear = warga[`payments_${year}`] || {};
       const existing = paymentsByYear[mName] || {};
@@ -382,44 +395,27 @@ const IURKuPage = () => {
           const shortYr = String(year).slice(-2);
           unpaidItems.push({
             label: `${mName}'${shortYr}`,
+            monthLabel: monthLabelsFull[mIdx],
             amount: tagihanBulan,
           });
+          unpaidMonthLabels.push(monthLabelsFull[mIdx]);
           unpaidTotal += tagihanBulan;
         }
       }
     }
 
-    const grandTotal = nextAmount + unpaidTotal;
-    const unpaidLabelsFormatted = formatIndonesianList(
-      unpaidItems.map((u) => u.label)
-    );
+    const grandTotal = unpaidTotal;
+    const bulanFormatted = formatBulanList(unpaidMonthLabels);
 
-    const hasNextBill = nextAmount > 0;
-    const hasUnpaidHistory = unpaidItems.length > 0;
-
-    let message = "";
-    if (hasNextBill && hasUnpaidHistory) {
-      message = `jangan lupa membayar iuran warga bulan ${nextMonthLabel} sebesar Rp. ${nextAmount.toLocaleString(
-        "id-ID"
-      )}. dan anda masih perlu membayar iuran bulan ${unpaidLabelsFormatted}, total pembayaran iuran sebersar Rp. ${grandTotal.toLocaleString(
-        "id-ID"
-      )}`;
-    } else if (hasNextBill) {
-      message = `jangan lupa membayar iuran warga bulan ${nextMonthLabel} sebesar Rp. ${nextAmount.toLocaleString(
-        "id-ID"
-      )}, total pembayaran iuran sebersar Rp. ${grandTotal.toLocaleString(
-        "id-ID"
-      )}`;
-    } else if (hasUnpaidHistory) {
-      message = `anda masih perlu membayar iuran bulan ${unpaidLabelsFormatted}, total pembayaran iuran sebersar Rp. ${grandTotal.toLocaleString(
-        "id-ID"
-      )}`;
-    }
+    const message =
+      grandTotal > 0
+        ? `Izin reminder pembayaran IPL Tahun ${year} untuk ${bulanFormatted} dengan total kewajiban sebesar Rp. ${grandTotal.toLocaleString(
+            "id-ID"
+          )}. Berkenan segera melakukan pembayaran, hubungi bendahara untuk info lebih lanjut. Abaikan pesan ini, jika Bapak/Ibu/Sdr sudah melakukan pembayaran. Terima Kasih.`
+        : "";
 
     return {
       hasAnyBill: grandTotal > 0,
-      nextMonthLabel,
-      nextAmount,
       unpaidItems,
       unpaidTotal,
       grandTotal,
@@ -427,23 +423,10 @@ const IURKuPage = () => {
     };
   };
 
-  const isWithinThreeDaysBeforeFirst = (refDate = new Date()) => {
-    const year = refDate.getFullYear();
-    const month = refDate.getMonth();
-    const nextFirst = new Date(year, month + 1, 1);
-    const startOfToday = new Date(
-      year,
-      month,
-      refDate.getDate(),
-      0,
-      0,
-      0,
-      0
-    );
-    const diffDays = Math.round(
-      (nextFirst.getTime() - startOfToday.getTime()) / (1000 * 60 * 60 * 24)
-    );
-    return diffDays > 0 && diffDays < 3;
+  // Hari jatuh tempo (tanggal 1) dan 3 hari setelah jatuh tempo (tanggal 1 s.d. 4)
+  const isWithinDueWindow = (refDate = new Date()) => {
+    const dayOfMonth = refDate.getDate();
+    return dayOfMonth >= 1 && dayOfMonth <= 4;
   };
 
   const sendWhatsAppNotification = async (targetPhone, messageContent) => {
@@ -483,7 +466,7 @@ const IURKuPage = () => {
     keringananList
   ) => {
     const now = new Date();
-    if (!isWithinThreeDaysBeforeFirst(now)) return;
+    if (!isWithinDueWindow(now)) return;
 
     const todayKey = `${now.getFullYear()}-${String(
       now.getMonth() + 1
@@ -501,8 +484,7 @@ const IURKuPage = () => {
     for (const warga of citizens || []) {
       if (!warga?.id || sentTodaySet.has(String(warga.id))) continue;
 
-      const targetPhone =
-        warga?.no_hp || warga?.whatsapp || warga?.telepon || warga?.no_telepon;
+      const targetPhone = resolveWargaPhone(warga);
       if (!targetPhone) continue;
 
       const summary = buildReminderSummaryForWarga(
@@ -510,7 +492,8 @@ const IURKuPage = () => {
         citizens,
         rates,
         keringananList,
-        now
+        now,
+        now.getFullYear()
       );
 
       if (!summary.hasAnyBill || !summary.message) continue;
@@ -523,8 +506,6 @@ const IURKuPage = () => {
         kategori: resolveWargaKategori(warga),
         no_hp: targetPhone,
         mode: "otomatis",
-        bulan_depan: summary.nextMonthLabel,
-        nominal_bulan_depan: summary.nextAmount,
         tunggakan_bulan: summary.unpaidItems.map((u) => u.label),
         total_tagihan: summary.grandTotal,
         pesan: summary.message,
@@ -895,17 +876,14 @@ const IURKuPage = () => {
         });
 
         const formattedAlamat = formatAlamatWarga(warga);
+        const phone = resolveWargaPhone(warga);
 
         return {
           id: warga.id,
           nama_kk: warga.nama_kepala_keluarga || warga.nama,
           kategori,
-          no_hp:
-            warga.no_hp ||
-            warga.whatsapp ||
-            warga.telepon ||
-            warga.no_telepon ||
-            "",
+          no_hp: phone,
+          has_phone: Boolean(phone),
           alamat: formattedAlamat,
           blok_hunian: warga.blok_hunian || "",
           no_rumah: warga.no_rumah || warga.nomor_rumah || "",
@@ -976,12 +954,25 @@ const IURKuPage = () => {
     startIndex + itemsPerPage
   );
 
+  // Bersihkan ID warga tanpa no WA jika ada di state pilihan
+  useEffect(() => {
+    setSelectedWargaIds((prev) =>
+      prev.filter((id) => {
+        const w = wargaData.find((item) => item.id === id);
+        return Boolean(w && resolveWargaPhone(w));
+      })
+    );
+  }, [wargaData]);
+
   useEffect(() => {
     window.scrollTo(0, 0);
     loadAllData();
   }, []);
 
   const handleToggleWargaSelect = (wargaId) => {
+    const warga = wargaData.find((w) => w.id === wargaId);
+    if (!resolveWargaPhone(warga)) return;
+
     setSelectedWargaIds((prev) =>
       prev.includes(wargaId)
         ? prev.filter((id) => id !== wargaId)
@@ -989,17 +980,23 @@ const IURKuPage = () => {
     );
   };
 
+  const selectablePageWargaIds = useMemo(
+    () => paginatedData.filter((row) => row.has_phone).map((row) => row.id),
+    [paginatedData]
+  );
+
   const isAllPageWargaSelected =
-    paginatedData.length > 0 &&
-    paginatedData.every((row) => selectedWargaIds.includes(row.id));
+    selectablePageWargaIds.length > 0 &&
+    selectablePageWargaIds.every((id) => selectedWargaIds.includes(id));
 
   const handleToggleSelectAllPageWarga = () => {
-    const pageIds = paginatedData.map((r) => r.id);
     if (isAllPageWargaSelected) {
-      const pageSet = new Set(pageIds);
+      const pageSet = new Set(selectablePageWargaIds);
       setSelectedWargaIds((prev) => prev.filter((id) => !pageSet.has(id)));
     } else {
-      setSelectedWargaIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+      setSelectedWargaIds((prev) =>
+        Array.from(new Set([...prev, ...selectablePageWargaIds]))
+      );
     }
   };
 
@@ -1017,8 +1014,7 @@ const IURKuPage = () => {
     setSendingReminder(true);
     try {
       for (const warga of targetCitizens) {
-        const phone =
-          warga?.no_hp || warga?.whatsapp || warga?.telepon || warga?.no_telepon;
+        const phone = resolveWargaPhone(warga);
         if (!phone) {
           skippedNoPhone += 1;
           continue;
@@ -1029,7 +1025,8 @@ const IURKuPage = () => {
           wargaData,
           iurRates,
           keringananData,
-          now
+          now,
+          selectedYear
         );
 
         if (!summary.hasAnyBill || !summary.message) {
@@ -1050,8 +1047,7 @@ const IURKuPage = () => {
           kategori: resolveWargaKategori(warga),
           no_hp: phone,
           mode: modeLabel,
-          bulan_depan: summary.nextMonthLabel,
-          nominal_bulan_depan: summary.nextAmount,
+          tahun_buku: Number(selectedYear),
           tunggakan_bulan: summary.unpaidItems.map((u) => u.label),
           total_tagihan: summary.grandTotal,
           pesan: summary.message,
@@ -1068,8 +1064,8 @@ const IURKuPage = () => {
           <div style="text-align:left;font-size:14px;line-height:1.6;">
             <p><strong>Terkirim:</strong> ${sentCount} warga</p>
             <p><strong>Gagal:</strong> ${failedCount} warga</p>
-            <p><strong>Tidak ada tagihan/tunggakan:</strong> ${skippedNoBill} warga</p>
-            <p><strong>No. WA kosong:</strong> ${skippedNoPhone} warga</p>
+            <p><strong>Tidak ada tagihan:</strong> ${skippedNoBill} warga</p>
+            <p><strong>No. WA kosong (diabaikan):</strong> ${skippedNoPhone} warga</p>
           </div>
         `,
       });
@@ -1090,12 +1086,14 @@ const IURKuPage = () => {
           );
 
     const candidates = basePool.filter((w) => {
+      if (!resolveWargaPhone(w)) return false;
       const sum = buildReminderSummaryForWarga(
         w,
         wargaData,
         iurRates,
         keringananData,
-        new Date()
+        new Date(),
+        selectedYear
       );
       return sum.hasAnyBill;
     });
@@ -1103,7 +1101,7 @@ const IURKuPage = () => {
     if (candidates.length === 0) {
       Swal.fire(
         "Info",
-        "Tidak ada warga yang memiliki tagihan atau tunggakan iuran untuk diingatkan.",
+        "Tidak ada warga ber-No. WA yang memiliki iuran belum dibayar pada periode terpilih.",
         "info"
       );
       return;
@@ -1111,7 +1109,7 @@ const IURKuPage = () => {
 
     const confirm = await Swal.fire({
       title: "Kirim WA Pengingat ke Semua Warga?",
-      text: `Pesan pengingat akan dikirimkan ke ${candidates.length} warga (${selectedKategori}) yang memiliki tagihan/tunggakan iuran.`,
+      text: `Pesan pengingat akan dikirimkan ke ${candidates.length} warga (${selectedKategori}) yang memiliki No. WA dan belum membayar iuran.`,
       icon: "question",
       showCancelButton: true,
       confirmButtonText: "Ya, Kirim Semua",
@@ -1128,26 +1126,39 @@ const IURKuPage = () => {
   const handleSendReminderSelectedWarga = async () => {
     if (selectedWargaIds.length === 0) return;
 
+    const now = new Date();
     const selectedSet = new Set(selectedWargaIds);
-    const chosenCitizens = wargaData.filter((w) => selectedSet.has(w.id));
+    const chosenCitizens = wargaData.filter(
+      (w) => selectedSet.has(w.id) && Boolean(resolveWargaPhone(w))
+    );
+
+    if (chosenCitizens.length === 0) {
+      Swal.fire(
+        "Peringatan",
+        "Warga yang dipilih belum memiliki nomor WA.",
+        "warning"
+      );
+      setSelectedWargaIds([]);
+      return;
+    }
 
     if (chosenCitizens.length === 1) {
       const warga = chosenCitizens[0];
       const namaWarga = warga.nama_kepala_keluarga || warga.nama || "Warga";
-      const phone =
-        warga?.no_hp || warga?.whatsapp || warga?.telepon || warga?.no_telepon;
+      const phone = resolveWargaPhone(warga);
       const summary = buildReminderSummaryForWarga(
         warga,
         wargaData,
         iurRates,
         keringananData,
-        new Date()
+        now,
+        selectedYear
       );
 
       if (!summary.hasAnyBill || !summary.message) {
         Swal.fire(
           "Info",
-          `${namaWarga} tidak memiliki tagihan atau tunggakan iuran.`,
+          `${namaWarga} tidak memiliki iuran yang belum dibayar pada periode terpilih.`,
           "info"
         );
         return;
@@ -1155,14 +1166,20 @@ const IURKuPage = () => {
 
       const confirm = await Swal.fire({
         title: "Kirim WA Pengingat Individu",
+        width: 520,
         html: `
-          <div style="text-align:left;font-size:13px;">
-            <p style="margin-bottom:8px;"><strong>Tujuan:</strong> ${namaWarga} (${
-          phone || "No. WA kosong"
-        })</p>
-            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;white-space:pre-line;">${
+          <div style="text-align:left;font-size:13px;color:#334155;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:8px 12px;background:#f1f5f9;border-radius:8px;">
+              <span style="font-weight:600;color:#0f172a;">${escapeHtml(
+                namaWarga
+              )}</span>
+              <span style="font-size:12px;color:#475569;background:#fff;padding:2px 8px;border-radius:999px;border:1px solid #cbd5e1;">${escapeHtml(
+                phone
+              )}</span>
+            </div>
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;font-size:12.5px;line-height:1.55;color:#1e293b;white-space:pre-line;">${escapeHtml(
               summary.message
-            }</div>
+            )}</div>
           </div>
         `,
         icon: "question",
@@ -1180,32 +1197,134 @@ const IURKuPage = () => {
       return;
     }
 
-    const withBills = chosenCitizens.filter(
+    const groupedMap = new Map();
+
+    chosenCitizens.forEach((w) => {
+      const namaWarga = w.nama_kepala_keluarga || w.nama || "-";
+      const phone = resolveWargaPhone(w);
+      const summary = buildReminderSummaryForWarga(
+        w,
+        wargaData,
+        iurRates,
+        keringananData,
+        now,
+        selectedYear
+      );
+
+      const monthsKey = summary.unpaidItems.map((u) => u.label).join("|");
+      const groupKey = summary.hasAnyBill
+        ? `BILL::${monthsKey}::${summary.grandTotal}`
+        : "NO_BILL";
+
+      if (!groupedMap.has(groupKey)) {
+        groupedMap.set(groupKey, {
+          recipients: [],
+          hasAnyBill: summary.hasAnyBill,
+          message: summary.message,
+        });
+      }
+
+      groupedMap.get(groupKey).recipients.push({ namaWarga, phone });
+    });
+
+    const groupedPreviews = Array.from(groupedMap.values());
+    const withBillsCount = chosenCitizens.filter(
       (w) =>
         buildReminderSummaryForWarga(
           w,
           wargaData,
           iurRates,
           keringananData,
-          new Date()
+          now,
+          selectedYear
         ).hasAnyBill
-    );
+    ).length;
+
+    const MAX_VISIBLE_CHIPS = 6;
+
+    const renderGroupCard = (group, idx) => {
+      const totalInGroup = group.recipients.length;
+      const visibleRecipients = group.recipients.slice(0, MAX_VISIBLE_CHIPS);
+      const hiddenRecipients = group.recipients.slice(MAX_VISIBLE_CHIPS);
+
+      const chipsHtml = visibleRecipients
+        .map(
+          (r) => `
+            <span style="display:inline-flex;align-items:center;gap:4px;background:#ffffff;border:1px solid #cbd5e1;border-radius:999px;padding:3px 9px;font-size:11.5px;color:#0f172a;font-weight:500;">
+              <span>${escapeHtml(r.namaWarga)}</span>
+              <span style="color:#64748b;font-size:11px;">(${escapeHtml(
+                r.phone
+              )})</span>
+            </span>
+          `
+        )
+        .join("");
+
+      const extraHtml =
+        hiddenRecipients.length > 0
+          ? `
+            <details style="margin-top:4px;">
+              <summary style="cursor:pointer;font-size:11.5px;font-weight:600;color:#2563eb;user-select:none;">
+                +${hiddenRecipients.length} warga lainnya di kelompok ini
+              </summary>
+              <div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;">
+                ${hiddenRecipients
+                  .map(
+                    (r) => `
+                      <span style="display:inline-flex;align-items:center;gap:4px;background:#ffffff;border:1px solid #cbd5e1;border-radius:999px;padding:3px 9px;font-size:11.5px;color:#0f172a;font-weight:500;">
+                        <span>${escapeHtml(r.namaWarga)}</span>
+                        <span style="color:#64748b;font-size:11px;">(${escapeHtml(
+                          r.phone
+                        )})</span>
+                      </span>
+                    `
+                  )
+                  .join("")}
+              </div>
+            </details>
+          `
+          : "";
+
+      const messageBody =
+        group.hasAnyBill && group.message
+          ? escapeHtml(group.message)
+          : `<span style="color:#64748b;font-style:italic;">Tidak ada tagihan pada periode terpilih.</span>`;
+
+      return `
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:11px 12px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px;">
+            <span style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:#475569;">
+              Kelompok ${idx + 1} · ${totalInGroup} Warga
+            </span>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;">
+            ${chipsHtml}
+          </div>
+          ${extraHtml}
+          <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;padding:9px 11px;margin-top:8px;font-size:12px;line-height:1.5;color:#1e293b;white-space:pre-line;">${messageBody}</div>
+        </div>
+      `;
+    };
 
     const confirm = await Swal.fire({
       title: `Kirim WA Pengingat ke ${chosenCitizens.length} Warga Terpilih`,
+      width: 560,
       html: `
-        <div style="text-align:left;font-size:13px;">
-          <p style="margin-bottom:8px;">Warga dipilih: <strong>${chosenCitizens.length}</strong> (memiliki tagihan/tunggakan: <strong>${withBills.length}</strong>)</p>
-          <ul style="max-height:140px;overflow-y:auto;padding-left:18px;margin:0;">
-            ${chosenCitizens
-              .map(
-                (w) =>
-                  `<li>${w.nama_kepala_keluarga || w.nama || "-"} (${
-                    w.no_hp || w.whatsapp || "No. WA kosong"
-                  })</li>`
-              )
-              .join("")}
-          </ul>
+        <div style="text-align:left;font-size:13px;color:#334155;">
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+            <span style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;">
+              Dipilih: ${chosenCitizens.length} warga
+            </span>
+            <span style="background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;">
+              Ada tagihan: ${withBillsCount} warga
+            </span>
+            <span style="background:#f1f5f9;color:#334155;border:1px solid #cbd5e1;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:600;">
+              ${groupedPreviews.length} format pesan
+            </span>
+          </div>
+          <div style="max-height:310px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding-right:4px;">
+            ${groupedPreviews.map((g, i) => renderGroupCard(g, i)).join("")}
+          </div>
         </div>
       `,
       icon: "question",
@@ -1385,8 +1504,7 @@ const IURKuPage = () => {
         const rtVal = row?.rt || "-";
         const rwVal = row?.rw || "-";
         const kelurahanVal = row?.kelurahan || "-";
-        const targetNumber =
-          row?.no_hp || row?.whatsapp || row?.telepon || row?.no_telepon;
+        const targetNumber = resolveWargaPhone(row);
 
         const waMessage = `Terima kasih telah melaksanakan kewajiban Pembayaran IPL Warga RT ${rtVal} RW ${rwVal} kelurahan ${kelurahanVal}, bulan ${formattedMonthsList}. No Bukti Bayar: ${generatedNoArsip} Total Bayar: Rp. ${totalPenerimaanForWarga.toLocaleString(
           "id-ID"
@@ -1905,9 +2023,10 @@ const IURKuPage = () => {
                   <input
                     type="checkbox"
                     checked={isAllPageWargaSelected}
+                    disabled={selectablePageWargaIds.length === 0}
                     onChange={handleToggleSelectAllPageWarga}
-                    title="Pilih warga di halaman ini untuk WA pengingat"
-                    className="w-4 h-4 cursor-pointer accent-blue-600 rounded"
+                    title="Pilih warga ber-No. WA di halaman ini untuk WA pengingat"
+                    className="w-4 h-4 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 accent-blue-600 rounded"
                   />
                 </th>
                 <th
@@ -1954,7 +2073,8 @@ const IURKuPage = () => {
             </thead>
             <tbody className="bg-white">
               {paginatedData.map((row, index) => {
-                const isWargaChecked = selectedWargaIds.includes(row.id);
+                const isWargaChecked =
+                  row.has_phone && selectedWargaIds.includes(row.id);
 
                 return (
                   <tr
@@ -1967,16 +2087,26 @@ const IURKuPage = () => {
                       <input
                         type="checkbox"
                         checked={isWargaChecked}
+                        disabled={!row.has_phone}
                         onChange={() => handleToggleWargaSelect(row.id)}
-                        title={`Pilih ${row.nama_kk} untuk WA pengingat`}
-                        className="w-4 h-4 cursor-pointer accent-blue-600 rounded"
+                        title={
+                          row.has_phone
+                            ? `Pilih ${row.nama_kk} untuk WA pengingat`
+                            : `${row.nama_kk} belum memiliki No. WA`
+                        }
+                        className="w-4 h-4 cursor-pointer disabled:cursor-not-allowed disabled:opacity-35 accent-blue-600 rounded"
                       />
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300">
                       {startIndex + index + 1}
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300 font-medium min-w-[160px] whitespace-normal break-words">
-                      {row.nama_kk}
+                      <div>{row.nama_kk}</div>
+                      {!row.has_phone && (
+                        <span className="text-[11px] font-normal text-amber-600">
+                          No. WA kosong
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-900 border border-gray-300 min-w-[150px] whitespace-nowrap">
                       <span className="inline-flex px-2.5 py-1 text-xs font-medium rounded-full bg-slate-100 text-slate-800 border border-slate-200">

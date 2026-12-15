@@ -40,6 +40,7 @@ import ClientManagementPage from "../pages/client/ClientManagementPage";
 import PemakaianPage from "../pages/asset/PemakaianPage";
 import StockOpnamePage from "../pages/pelaporan/StockOpnamePage";
 import KirimBerita from "../pages/eoffice/kirimBerita";
+import SetAutoReminderPage from "../pages/bendahara/SetAutoReminderPage";
 
 const MainContent = () => {
   const location = useLocation();
@@ -233,6 +234,10 @@ const MainContent = () => {
           <Route
             path="/bendahara/pencatatan-pembukuan"
             element={<PembukaanPage />}
+          />
+          <Route
+            path="/bendahara/reminder"
+            element={<SetAutoReminderPage />}
           />
           <Route
             path="/bendahara/mutasi-hutang"

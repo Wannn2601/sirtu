@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { firestoreService } from "../../services/firebase";
 import * as XLSX from "xlsx";
 import Swal from "sweetalert2";
@@ -11,6 +11,7 @@ import { useBendaharaLock } from "../../hooks/use-bendahara-lock";
 
 const PembukaanPage = () => {
   const [pembukaanData, setPembukaanData] = useState([]);
+  const [hutangData, setHutangData] = useState([]);
   const [rekeningKegiatanData, setRekeningKegiatanData] = useState([]);
   const [subRekeningKegiatanData, setSubRekeningKegiatanData] = useState([]);
   const [userData, setUserData] = useState(null);
@@ -29,10 +30,10 @@ const PembukaanPage = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(25);
+  const [suratHutangSearch, setSuratHutangSearch] = useState("");
 
   const { lockStatus } = useBendaharaLock();
 
-  // 🟢 Token Fonnte sesuai permintaan
   const FONNTE_TOKEN = "znnG3G6TfBh2g7z2Hcgf";
 
   const defaultSubRekenings = [
@@ -55,6 +56,24 @@ const PembukaanPage = () => {
       is_locked: true,
     },
     {
+      id: "1.18",
+      uraian: "Surat Hutang / Pinjaman Dari Pihak Ke III",
+      pencatatan: "Penerimaan",
+      pembukuan: "RT",
+      id_kelompok: "1",
+      status: "aktif",
+      is_locked: true,
+    },
+    {
+      id: "1.19",
+      uraian: "Surat Hutang / Pinjaman Dari Pihak Ke III",
+      pencatatan: "Penerimaan",
+      pembukuan: "PKK",
+      id_kelompok: "1",
+      status: "aktif",
+      is_locked: true,
+    },
+    {
       id: "2.1",
       uraian: "Silpa PKK Tahun Lalu",
       pencatatan: "Penerimaan",
@@ -67,6 +86,24 @@ const PembukaanPage = () => {
       id: "2.2",
       uraian: "Iuran Wajib PKK",
       pencatatan: "Penerimaan",
+      pembukuan: "PKK",
+      id_kelompok: "2",
+      status: "aktif",
+      is_locked: true,
+    },
+    {
+      id: "2.16",
+      uraian: "Pembayaran Hutang / Pinjaman Dari Pihak Ke III",
+      pencatatan: "Pengeluaran",
+      pembukuan: "RT",
+      id_kelompok: "2",
+      status: "aktif",
+      is_locked: true,
+    },
+    {
+      id: "2.17",
+      uraian: "Pembayaran Hutang / Pinjaman Dari Pihak Ke III",
+      pencatatan: "Pengeluaran",
       pembukuan: "PKK",
       id_kelompok: "2",
       status: "aktif",
@@ -95,6 +132,17 @@ const PembukaanPage = () => {
     id_warga_kk: "",
     nama_donatur: "",
     no_wa_donatur: "",
+    // Field khusus Surat Hutang (1.18, 1.19)
+    sumber_dana: "",
+    tanggal_jatuh_tempo: "",
+    // Field khusus Pembayaran Hutang (2.16, 2.17)
+    id_surat_hutang: "",
+    no_arsip_surat_hutang: "",
+    uraian_surat_hutang: "",
+    nilai_hutang: 0,
+    total_dibayarkan_sebelumnya: 0,
+    sisa_hutang: 0,
+    tanggal_jatuh_tempo_hutang: "",
   });
 
   useEffect(() => {
@@ -121,19 +169,28 @@ const PembukaanPage = () => {
         setSelectedPembukuan("PKK");
       }
 
-      const [pembukaanList, rekeningList, subRekeningList, pengurusListRes, kkDataRes] = await Promise.all([
+      const [
+        pembukaanList,
+        rekeningList,
+        subRekeningList,
+        pengurusListRes,
+        kkDataRes,
+        hutangListRes,
+      ] = await Promise.all([
         firestoreService.getAll("laporanKeuangan"),
         firestoreService.getAll("rekeningKegiatan"),
         firestoreService.getAll("subRekeningKegiatan"),
         firestoreService.getAll("pengurusRT"),
         firestoreService.getAll("kkData"),
+        firestoreService.getAll("hutang").catch(() => []),
       ]);
 
-      setPembukaanData(pembukaanList);
-      setRekeningKegiatanData(rekeningList);
-      setSubRekeningKegiatanData(subRekeningList);
+      setPembukaanData(pembukaanList || []);
+      setRekeningKegiatanData(rekeningList || []);
+      setSubRekeningKegiatanData(subRekeningList || []);
       setPengurusList(pengurusListRes || []);
       setKkList(kkDataRes || []);
+      setHutangData(hutangListRes || []);
     } catch (error) {
       console.error("Error loading data:", error);
       Swal.fire({
@@ -151,6 +208,58 @@ const PembukaanPage = () => {
     const now = new Date();
     const currentMonth = String(now.getMonth() + 1).padStart(2, "0");
     return `${randomSixDigits}.${currentMonth}`;
+  };
+
+  const getMaxDueDate = (startDateStr) => {
+    if (!startDateStr) return "";
+    const parts = startDateStr.split("-").map(Number);
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return "";
+    const maxDate = new Date(parts[0] + 3, parts[1] - 1, parts[2]);
+    const y = maxDate.getFullYear();
+    const m = String(maxDate.getMonth() + 1).padStart(2, "0");
+    const d = String(maxDate.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  };
+
+  const generateNextPaymentArsip = (noArsipSuratHutang) => {
+    const baseNo = String(noArsipSuratHutang || "").trim();
+    if (!baseNo) return "";
+
+    const existingPayments = (hutangData || []).filter(
+      (h) =>
+        h.tipe_transaksi === "pembayaran_hutang" &&
+        h.no_arsip_surat_hutang === baseNo
+    );
+
+    let maxSeq = 0;
+    existingPayments.forEach((p) => {
+      const arsipStr = String(p.no_arsip || "");
+      if (arsipStr.startsWith(`${baseNo}.`)) {
+        const suffix = arsipStr.slice(baseNo.length + 1);
+        const parsed = Number.parseInt(suffix, 10);
+        if (!Number.isNaN(parsed) && parsed > maxSeq) {
+          maxSeq = parsed;
+        }
+      }
+    });
+
+    const nextSeq = Math.min(999, maxSeq + 1);
+    return `${baseNo}.${String(nextSeq).padStart(3, "0")}`;
+  };
+
+  const buildKeteranganPembayaranHutang = (
+    suratHutang,
+    jumlahBayarAngka
+  ) => {
+    if (!suratHutang) return "";
+    const noSurat = suratHutang.no_arsip || "-";
+    const tglSurat = suratHutang.tanggal
+      ? formatDate(suratHutang.tanggal)
+      : "-";
+    const sumber = suratHutang.sumber_dana || "-";
+    const nominalText =
+      jumlahBayarAngka > 0 ? formatCurrency(jumlahBayarAngka) : "Rp 0";
+    return `Pembayaran Surat hutang No ${noSurat} Tgl. ${tglSurat} / ${sumber}, ${nominalText}.`;
   };
 
   const getPenandatanganInfo = () => {
@@ -216,7 +325,7 @@ const PembukaanPage = () => {
       const response = await fetch("https://api.fonnte.com/send", {
         method: "POST",
         headers: {
-          "Authorization": FONNTE_TOKEN,
+          Authorization: FONNTE_TOKEN,
         },
         body: new URLSearchParams({
           target: targetPhone,
@@ -256,11 +365,28 @@ const PembukaanPage = () => {
 
   const toTerbilang = (angka) => {
     const satuan = [
-      "", "Satu", "Dua", "Tiga", "Empat", "Lima", "Enam", "Tujuh", "Delapan", "Sembilan",
+      "",
+      "Satu",
+      "Dua",
+      "Tiga",
+      "Empat",
+      "Lima",
+      "Enam",
+      "Tujuh",
+      "Delapan",
+      "Sembilan",
     ];
     const belasan = [
-      "Sepuluh", "Sebelas", "Dua Belas", "Tiga Belas", "Empat Belas", "Lima Belas", 
-      "Enam Belas", "Tujuh Belas", "Delapan Belas", "Sembilan Belas",
+      "Sepuluh",
+      "Sebelas",
+      "Dua Belas",
+      "Tiga Belas",
+      "Empat Belas",
+      "Lima Belas",
+      "Enam Belas",
+      "Tujuh Belas",
+      "Delapan Belas",
+      "Sembilan Belas",
     ];
 
     if (angka === 0) return "Nol Rupiah";
@@ -318,7 +444,8 @@ const PembukaanPage = () => {
       item.uraian?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.detail?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.no_arsip?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.nama_donatur?.toLowerCase().includes(searchTerm.toLowerCase());
+      item.nama_donatur?.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.sumber_dana?.toLowerCase().includes(searchTerm.toLowerCase());
 
     return (
       matchesYear &&
@@ -374,7 +501,72 @@ const PembukaanPage = () => {
     return totalPenerimaan - totalPengeluaran;
   };
 
+  // Daftar surat hutang belum lunas sesuai pembukuan (RT / PKK)
+  const unpaidSuratHutangList = useMemo(() => {
+    const kasKey = formData.kas_type === "KAS PKK" ? "PKK" : "RT";
+    const q = suratHutangSearch.trim().toLowerCase();
+
+    return (hutangData || [])
+      .filter((h) => {
+        const isSurat = h.tipe_transaksi === "surat_hutang";
+        const notLunas = h.status_lunas !== true;
+        const matchPembukuan = !h.pembukuan || h.pembukuan === kasKey;
+        const sisa = Number(h.sisa_hutang ?? h.nilai_hutang ?? 0);
+        if (!isSurat || !notLunas || !matchPembukuan || sisa <= 0) return false;
+        if (!q) return true;
+        return (
+          String(h.no_arsip || "")
+            .toLowerCase()
+            .includes(q) ||
+          String(h.sumber_dana || "")
+            .toLowerCase()
+            .includes(q)
+        );
+      })
+      .sort((a, b) => new Date(b.tanggal || 0) - new Date(a.tanggal || 0));
+  }, [hutangData, formData.kas_type, suratHutangSearch]);
+
+  const handleSelectSuratHutang = (suratId) => {
+    const found = (hutangData || []).find((h) => h.id === suratId);
+    if (!found) {
+      setFormData((prev) => ({
+        ...prev,
+        id_surat_hutang: "",
+        no_arsip_surat_hutang: "",
+        uraian_surat_hutang: "",
+        nilai_hutang: 0,
+        total_dibayarkan_sebelumnya: 0,
+        sisa_hutang: 0,
+        tanggal_jatuh_tempo_hutang: "",
+        keterangan: "",
+        jumlah: "",
+        terbilang: "",
+      }));
+      return;
+    }
+
+    const nilaiHutang = Number(found.nilai_hutang || found.jumlah || 0);
+    const totalSudahBayar = Number(found.total_dibayarkan || 0);
+    const sisaHutang = Math.max(0, nilaiHutang - totalSudahBayar);
+
+    setFormData((prev) => ({
+      ...prev,
+      id_surat_hutang: found.id,
+      no_arsip_surat_hutang: found.no_arsip || "",
+      uraian_surat_hutang: found.keterangan_surat || found.keterangan || "",
+      nilai_hutang: nilaiHutang,
+      total_dibayarkan_sebelumnya: totalSudahBayar,
+      sisa_hutang: sisaHutang,
+      tanggal_jatuh_tempo_hutang: found.tanggal_jatuh_tempo || "",
+      jumlah: "",
+      terbilang: "",
+      keterangan: buildKeteranganPembayaranHutang(found, 0),
+    }));
+  };
+
   const handleOpenModal = (mode, data = null) => {
+    setSuratHutangSearch("");
+
     if (mode === "add") {
       setModalMode(mode);
       const generatedArsip = generateAutoNoArsip();
@@ -401,6 +593,15 @@ const PembukaanPage = () => {
         id_warga_kk: "",
         nama_donatur: "",
         no_wa_donatur: "",
+        sumber_dana: "",
+        tanggal_jatuh_tempo: "",
+        id_surat_hutang: "",
+        no_arsip_surat_hutang: "",
+        uraian_surat_hutang: "",
+        nilai_hutang: 0,
+        total_dibayarkan_sebelumnya: 0,
+        sisa_hutang: 0,
+        tanggal_jatuh_tempo_hutang: "",
       });
       setShowModal(true);
     } else if (mode === "edit" && lockStatus.locked) {
@@ -453,6 +654,17 @@ const PembukaanPage = () => {
           id_warga_kk: data.id_warga_kk || "",
           nama_donatur: data.nama_donatur || "",
           no_wa_donatur: cleanWa,
+          sumber_dana: data.sumber_dana || "",
+          tanggal_jatuh_tempo: data.tanggal_jatuh_tempo || "",
+          id_surat_hutang: data.id_surat_hutang || "",
+          no_arsip_surat_hutang: data.no_arsip_surat_hutang || "",
+          uraian_surat_hutang: data.uraian_surat_hutang || "",
+          nilai_hutang: Number(data.nilai_hutang || 0),
+          total_dibayarkan_sebelumnya: Number(
+            data.total_dibayarkan_sebelumnya || 0
+          ),
+          sisa_hutang: Number(data.sisa_hutang || 0),
+          tanggal_jatuh_tempo_hutang: data.tanggal_jatuh_tempo_hutang || "",
         });
       }
       setShowModal(true);
@@ -510,10 +722,13 @@ const PembukaanPage = () => {
     const selectedSubRek = allSubRekenings.find(
       (item) => item.id.toString() === formData.id_sub_rekening_asal
     );
+    const subRekId = String(selectedSubRek?.id || "");
+    const isSuratHutang = subRekId === "1.18" || subRekId === "1.19";
+    const isPembayaranHutang = subRekId === "2.16" || subRekId === "2.17";
+
     const subRekUraianLower = selectedSubRek?.uraian?.toLowerCase() || "";
-    
-    const isSpecialNotification = 
-      subRekUraianLower.includes("donatur pembangunan") || 
+    const isSpecialNotification =
+      subRekUraianLower.includes("donatur pembangunan") ||
       subRekUraianLower.includes("pemanfaatan/peminjaman aset rt");
 
     let finalNamaDonatur = "";
@@ -522,24 +737,47 @@ const PembukaanPage = () => {
     if (isSpecialNotification) {
       if (formData.tipe_donatur === "warga") {
         if (!formData.id_warga_kk) {
-          Swal.fire({ icon: "warning", title: "Peringatan!", text: "Silakan pilih Warga terlebih dahulu!" });
+          Swal.fire({
+            icon: "warning",
+            title: "Peringatan!",
+            text: "Silakan pilih Warga terlebih dahulu!",
+          });
           return;
         }
-        const selectedWarga = kkList.find((w) => w.id.toString() === formData.id_warga_kk.toString());
-        finalNamaDonatur = selectedWarga?.nama_kepala_keluarga || selectedWarga?.nama || "";
-        finalNoWaDonatur = selectedWarga?.no_hp || selectedWarga?.no_wa || selectedWarga?.no_telepon || "";
+        const selectedWarga = kkList.find(
+          (w) => w.id.toString() === formData.id_warga_kk.toString()
+        );
+        finalNamaDonatur =
+          selectedWarga?.nama_kepala_keluarga || selectedWarga?.nama || "";
+        finalNoWaDonatur =
+          selectedWarga?.no_hp ||
+          selectedWarga?.no_wa ||
+          selectedWarga?.no_telepon ||
+          "";
 
         if (!finalNoWaDonatur) {
-          Swal.fire({ icon: "warning", title: "Peringatan!", text: "Warga yang dipilih tidak memiliki nomor HP (no_hp) di data KK!" });
+          Swal.fire({
+            icon: "warning",
+            title: "Peringatan!",
+            text: "Warga yang dipilih tidak memiliki nomor HP (no_hp) di data KK!",
+          });
           return;
         }
       } else {
         if (!formData.nama_donatur.trim()) {
-          Swal.fire({ icon: "warning", title: "Peringatan!", text: "Nama/Peminjam wajib diisi!" });
+          Swal.fire({
+            icon: "warning",
+            title: "Peringatan!",
+            text: "Nama/Peminjam wajib diisi!",
+          });
           return;
         }
         if (!formData.no_wa_donatur.trim()) {
-          Swal.fire({ icon: "warning", title: "Peringatan!", text: "Nomor WhatsApp wajib diisi!" });
+          Swal.fire({
+            icon: "warning",
+            title: "Peringatan!",
+            text: "Nomor WhatsApp wajib diisi!",
+          });
           return;
         }
 
@@ -557,21 +795,128 @@ const PembukaanPage = () => {
       }
     }
 
+    const jumlahValue = Number.parseFloat(
+      String(formData.jumlah || "").replace(/\s/g, "")
+    );
+
     if (
       !formData.tanggal ||
       !formData.id_sub_rekening_asal ||
-      !formData.jumlah ||
-      !formData.keterangan.trim()
+      !jumlahValue ||
+      jumlahValue <= 0
     ) {
       Swal.fire({
         icon: "warning",
         title: "Peringatan!",
-        text: "Semua field wajib diisi. Mohon lengkapi data terlebih dahulu.",
+        text: "Tanggal, kelompok pembukuan, dan jumlah wajib diisi dengan benar.",
       });
       return;
     }
 
-    const jumlahValue = Number.parseFloat(formData.jumlah.replace(/\s/g, ""));
+    // Validasi Surat Hutang (1.18, 1.19)
+    if (isSuratHutang) {
+      if (!formData.sumber_dana.trim()) {
+        Swal.fire({
+          icon: "warning",
+          title: "Peringatan!",
+          text: "Sumber Dana / Nama Pihak Ke III wajib diisi.",
+        });
+        return;
+      }
+      if (!formData.tanggal_jatuh_tempo) {
+        Swal.fire({
+          icon: "warning",
+          title: "Peringatan!",
+          text: "Tanggal Jatuh Tempo / Akhir Pembayaran wajib diisi.",
+        });
+        return;
+      }
+      const maxDue = getMaxDueDate(formData.tanggal);
+      if (maxDue && formData.tanggal_jatuh_tempo > maxDue) {
+        Swal.fire({
+          icon: "error",
+          title: "Tanggal Jatuh Tempo Tidak Valid",
+          text: `Tanggal jatuh tempo tidak boleh lebih dari 3 tahun dari tanggal pembukuan (maksimal ${formatDate(
+            maxDue
+          )}).`,
+        });
+        return;
+      }
+      if (formData.tanggal_jatuh_tempo < formData.tanggal) {
+        Swal.fire({
+          icon: "error",
+          title: "Tanggal Jatuh Tempo Tidak Valid",
+          text: "Tanggal jatuh tempo tidak boleh lebih awal dari tanggal pembukuan.",
+        });
+        return;
+      }
+    }
+
+    // Validasi Pembayaran Hutang (2.16, 2.17)
+    let selectedSuratHutang = null;
+    if (isPembayaranHutang) {
+      selectedSuratHutang = (hutangData || []).find(
+        (h) => h.id === formData.id_surat_hutang
+      );
+      if (!selectedSuratHutang) {
+        Swal.fire({
+          icon: "warning",
+          title: "Peringatan!",
+          text: "Pilih No Arsip Surat Hutang terlebih dahulu.",
+        });
+        return;
+      }
+      if (selectedSuratHutang.status_lunas === true) {
+        Swal.fire({
+          icon: "warning",
+          title: "Surat Hutang Sudah Lunas",
+          text: "Surat hutang yang dipilih sudah lunas.",
+        });
+        return;
+      }
+      if (
+        selectedSuratHutang.tanggal_jatuh_tempo &&
+        formData.tanggal > selectedSuratHutang.tanggal_jatuh_tempo
+      ) {
+        Swal.fire({
+          icon: "error",
+          title: "Melewati Tanggal Jatuh Tempo",
+          text: `Tanggal pembukuan tidak boleh lebih dari tanggal jatuh tempo surat hutang (${formatDate(
+            selectedSuratHutang.tanggal_jatuh_tempo
+          )}).`,
+        });
+        return;
+      }
+
+      const nilaiHutang = Number(
+        selectedSuratHutang.nilai_hutang || selectedSuratHutang.jumlah || 0
+      );
+      const sudahDibayar = Number(selectedSuratHutang.total_dibayarkan || 0);
+      const sisaSaatIni = Math.max(0, nilaiHutang - sudahDibayar);
+
+      if (jumlahValue > sisaSaatIni) {
+        Swal.fire({
+          icon: "error",
+          title: "Jumlah Melebihi Sisa Hutang",
+          text: `Jumlah pembayaran (${formatCurrency(
+            jumlahValue
+          )}) tidak boleh lebih besar dari sisa hutang (${formatCurrency(
+            sisaSaatIni
+          )}).`,
+        });
+        return;
+      }
+    }
+
+    if (!isPembayaranHutang && !formData.keterangan.trim()) {
+      Swal.fire({
+        icon: "warning",
+        title: "Peringatan!",
+        text: "Keterangan wajib diisi.",
+      });
+      return;
+    }
+
     const tahunBuku = new Date(formData.tanggal).getFullYear();
 
     if (formData.jenis_pembukuan === "Mutasi Anggaran") {
@@ -606,8 +951,166 @@ const PembukaanPage = () => {
       const subRekeningAsal = allSubRekenings.find(
         (item) => item.id.toString() === formData.id_sub_rekening_asal
       );
+      const pembukuanKode = formData.kas_type === "KAS PKK" ? "PKK" : "RT";
+      const kategoriKode = formData.kas_type === "KAS PKK" ? "kas_pkk" : "kas_rt";
 
-      if (formData.jenis_pembukuan === "Mutasi Anggaran") {
+      if (isSuratHutang) {
+        const keteranganSurat = formData.keterangan.trim();
+        const payloadLaporan = {
+          tanggal: formData.tanggal,
+          uraian: subRekeningAsal?.uraian || "Surat Hutang / Pinjaman Dari Pihak Ke III",
+          detail: keteranganSurat,
+          keterangan: keteranganSurat,
+          sumber_dana: formData.sumber_dana.trim(),
+          nama_donatur: formData.sumber_dana.trim(),
+          tanggal_jatuh_tempo: formData.tanggal_jatuh_tempo,
+          saldo_bulan_lalu: 0,
+          penerimaan: jumlahValue,
+          pengeluaran: 0,
+          saldo_bulan_ini: 0,
+          pembukuan: pembukuanKode,
+          kategori: kategoriKode,
+          jenis_pembukuan: "Penerimaan",
+          id_sub_rekening_kegiatan: subRekId,
+          dibuat_oleh: userData?.nama || "",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          no_arsip: formData.no_arsip,
+        };
+
+        const payloadHutang = {
+          tipe_transaksi: "surat_hutang",
+          id_sub_rekening_kegiatan: subRekId,
+          no_arsip: formData.no_arsip,
+          tanggal: formData.tanggal,
+          sumber_dana: formData.sumber_dana.trim(),
+          tanggal_jatuh_tempo: formData.tanggal_jatuh_tempo,
+          keterangan_surat: keteranganSurat,
+          keterangan: keteranganSurat,
+          nilai_hutang: jumlahValue,
+          total_dibayarkan: 0,
+          sisa_hutang: jumlahValue,
+          status_lunas: false,
+          pembukuan: pembukuanKode,
+          kategori: kategoriKode,
+          dibuat_oleh: userData?.nama || "",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+
+        if (modalMode === "add") {
+          await Promise.all([
+            firestoreService.add("laporanKeuangan", payloadLaporan),
+            firestoreService.add("hutang", payloadHutang),
+          ]);
+        } else {
+          await firestoreService.update("laporanKeuangan", formData.id, payloadLaporan);
+          const existingSurat = hutangData.find(
+            (h) =>
+              h.tipe_transaksi === "surat_hutang" &&
+              h.no_arsip === formData.no_arsip
+          );
+          if (existingSurat) {
+            const paidSoFar = Number(existingSurat.total_dibayarkan || 0);
+            const newSisa = Math.max(0, jumlahValue - paidSoFar);
+            await firestoreService.update("hutang", existingSurat.id, {
+              ...payloadHutang,
+              total_dibayarkan: paidSoFar,
+              sisa_hutang: newSisa,
+              status_lunas: newSisa === 0 && jumlahValue > 0,
+            });
+          }
+        }
+      } else if (isPembayaranHutang && selectedSuratHutang) {
+        const nilaiHutang = Number(
+          selectedSuratHutang.nilai_hutang || selectedSuratHutang.jumlah || 0
+        );
+        const totalDibayarkanLama = Number(
+          selectedSuratHutang.total_dibayarkan || 0
+        );
+        const totalDibayarkanBaru = totalDibayarkanLama + jumlahValue;
+        const sisaHutangBaru = Math.max(0, nilaiHutang - totalDibayarkanBaru);
+        const isLunas = nilaiHutang === totalDibayarkanBaru;
+
+        const generatedNoArsipBayar = generateNextPaymentArsip(
+          selectedSuratHutang.no_arsip
+        );
+        const finalKeteranganBayar = buildKeteranganPembayaranHutang(
+          selectedSuratHutang,
+          jumlahValue
+        );
+        const uraianKeuangan = "pembayaran surat hutang";
+
+        const payloadLaporan = {
+          tanggal: formData.tanggal,
+          uraian: uraianKeuangan,
+          detail: finalKeteranganBayar,
+          keterangan: finalKeteranganBayar,
+          id_surat_hutang: selectedSuratHutang.id,
+          no_arsip_surat_hutang: selectedSuratHutang.no_arsip,
+          uraian_surat_hutang:
+            selectedSuratHutang.keterangan_surat ||
+            selectedSuratHutang.keterangan ||
+            "",
+          sumber_dana: selectedSuratHutang.sumber_dana || "",
+          nama_donatur: selectedSuratHutang.sumber_dana || "",
+          nilai_hutang: nilaiHutang,
+          total_dibayarkan_sebelumnya: totalDibayarkanLama,
+          sisa_hutang: sisaHutangBaru,
+          tanggal_jatuh_tempo_hutang:
+            selectedSuratHutang.tanggal_jatuh_tempo || "",
+          saldo_bulan_lalu: 0,
+          penerimaan: 0,
+          pengeluaran: jumlahValue,
+          saldo_bulan_ini: 0,
+          pembukuan: pembukuanKode,
+          kategori: kategoriKode,
+          jenis_pembukuan: "Pengeluaran",
+          id_sub_rekening_kegiatan: subRekId,
+          dibuat_oleh: userData?.nama || "",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          no_arsip: generatedNoArsipBayar,
+        };
+
+        const payloadHutangBayar = {
+          tipe_transaksi: "pembayaran_hutang",
+          id_sub_rekening_kegiatan: subRekId,
+          id_surat_hutang: selectedSuratHutang.id,
+          no_arsip: generatedNoArsipBayar,
+          no_arsip_surat_hutang: selectedSuratHutang.no_arsip,
+          tanggal: formData.tanggal,
+          tanggal_surat_hutang: selectedSuratHutang.tanggal || "",
+          sumber_dana: selectedSuratHutang.sumber_dana || "",
+          uraian_surat_hutang:
+            selectedSuratHutang.keterangan_surat ||
+            selectedSuratHutang.keterangan ||
+            "",
+          uraian: uraianKeuangan,
+          keterangan: finalKeteranganBayar,
+          nilai_hutang: nilaiHutang,
+          jumlah_bayar: jumlahValue,
+          total_dibayarkan: totalDibayarkanBaru,
+          sisa_hutang: sisaHutangBaru,
+          status_lunas: isLunas,
+          pembukuan: pembukuanKode,
+          kategori: kategoriKode,
+          dibuat_oleh: userData?.nama || "",
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        };
+
+        await Promise.all([
+          firestoreService.add("laporanKeuangan", payloadLaporan),
+          firestoreService.add("hutang", payloadHutangBayar),
+          firestoreService.update("hutang", selectedSuratHutang.id, {
+            total_dibayarkan: totalDibayarkanBaru,
+            sisa_hutang: sisaHutangBaru,
+            status_lunas: isLunas,
+            updatedAt: new Date().toISOString(),
+          }),
+        ]);
+      } else if (formData.jenis_pembukuan === "Mutasi Anggaran") {
         const recordAsal = {
           tanggal: formData.tanggal,
           uraian: formData.uraian,
@@ -617,8 +1120,8 @@ const PembukaanPage = () => {
           penerimaan: 0,
           pengeluaran: jumlahValue,
           saldo_bulan_ini: 0,
-          pembukuan: formData.kas_type === "KAS PKK" ? "PKK" : "RT",
-          kategori: formData.kas_type === "KAS PKK" ? "kas_pkk" : "kas_rt",
+          pembukuan: pembukuanKode,
+          kategori: kategoriKode,
           jenis_pembukuan: formData.jenis_pembukuan,
           id_sub_rekening_kegiatan: formData.id_sub_rekening_asal,
           id_sub_rekening_mutasi: formData.id_sub_rekening_tujuan,
@@ -642,8 +1145,8 @@ const PembukaanPage = () => {
           penerimaan: jumlahValue,
           pengeluaran: 0,
           saldo_bulan_ini: 0,
-          pembukuan: formData.kas_type === "KAS PKK" ? "PKK" : "RT",
-          kategori: formData.kas_type === "KAS PKK" ? "kas_pkk" : "kas_rt",
+          pembukuan: pembukuanKode,
+          kategori: kategoriKode,
           jenis_pembukuan: formData.jenis_pembukuan,
           id_sub_rekening_kegiatan: formData.id_sub_rekening_tujuan,
           id_sub_rekening_mutasi: formData.id_sub_rekening_asal,
@@ -696,8 +1199,8 @@ const PembukaanPage = () => {
           pengeluaran:
             formData.jenis_pembukuan === "Pengeluaran" ? jumlahValue : 0,
           saldo_bulan_ini: 0,
-          pembukuan: formData.kas_type === "KAS PKK" ? "PKK" : "RT",
-          kategori: formData.kas_type === "KAS PKK" ? "kas_pkk" : "kas_rt",
+          pembukuan: pembukuanKode,
+          kategori: kategoriKode,
           jenis_pembukuan: formData.jenis_pembukuan,
           id_sub_rekening_kegiatan: formData.id_sub_rekening_asal,
           dibuat_oleh: userData?.nama || "",
@@ -705,7 +1208,8 @@ const PembukaanPage = () => {
           no_arsip: formData.no_arsip,
           ...(isSpecialNotification && {
             tipe_donatur: formData.tipe_donatur,
-            id_warga_kk: formData.tipe_donatur === "warga" ? formData.id_warga_kk : null,
+            id_warga_kk:
+              formData.tipe_donatur === "warga" ? formData.id_warga_kk : null,
             nama_donatur: finalNamaDonatur,
             no_wa_donatur: finalNoWaDonatur,
           }),
@@ -713,7 +1217,10 @@ const PembukaanPage = () => {
 
         let generatedId = formData.id;
         if (modalMode === "add") {
-          const resAdd = await firestoreService.add("laporanKeuangan", laporanData);
+          const resAdd = await firestoreService.add(
+            "laporanKeuangan",
+            laporanData
+          );
           generatedId = resAdd?.id || formData.no_arsip;
         } else {
           await firestoreService.update(
@@ -734,7 +1241,8 @@ const PembukaanPage = () => {
           }
 
           const noArsipText = formData.no_arsip || generatedId;
-          const uraianText = formData.keterangan.trim() || "Pemanfaatan/Peminjaman Aset RT";
+          const uraianText =
+            formData.keterangan.trim() || "Pemanfaatan/Peminjaman Aset RT";
           const nominalFormatted = formatCurrency(jumlahValue);
           const rtVal = userData?.RT || userData?.rt || "-";
           const rwVal = userData?.RW || userData?.rw || "-";
@@ -751,7 +1259,11 @@ const PembukaanPage = () => {
         title: "Berhasil!",
         text: `Data pembukuan berhasil ${
           modalMode === "add" ? "ditambahkan" : "diupdate"
-        } ${isSpecialNotification ? "dan Pesan WA Tanda Terima telah dikirim." : ""}`,
+        } ${
+          isSpecialNotification
+            ? "dan Pesan WA Tanda Terima telah dikirim."
+            : ""
+        }`,
         timer: 2500,
         showConfirmButton: false,
       });
@@ -805,16 +1317,28 @@ const PembukaanPage = () => {
         setLoading(true);
 
         const detailText = item.detail || item.keterangan || "";
-        const isIurPayment = item.id_sub_rekening_kegiatan === "1.2" || item.id_sub_rekening_kegiatan === "2.2" || detailText.toLowerCase().includes("ipl bulan");
+        const isIurPayment =
+          item.id_sub_rekening_kegiatan === "1.2" ||
+          item.id_sub_rekening_kegiatan === "2.2" ||
+          detailText.toLowerCase().includes("ipl bulan");
 
         if (isIurPayment) {
           const allKkData = await firestoreService.getAll("kkData");
-          
+
           for (const kk of allKkData) {
-            const namaWarga = (kk.nama_kepala_keluarga || kk.nama || "").trim();
-            if (namaWarga && detailText.toLowerCase().includes(namaWarga.toLowerCase())) {
-              const paymentKeys = Object.keys(kk).filter(k => k.startsWith("payments_"));
-              
+            const namaWarga = (
+              kk.nama_kepala_keluarga ||
+              kk.nama ||
+              ""
+            ).trim();
+            if (
+              namaWarga &&
+              detailText.toLowerCase().includes(namaWarga.toLowerCase())
+            ) {
+              const paymentKeys = Object.keys(kk).filter((k) =>
+                k.startsWith("payments_")
+              );
+
               for (const pKey of paymentKeys) {
                 const yearNum = pKey.replace("payments_", "");
                 const monthsMap = kk[pKey] || {};
@@ -822,25 +1346,39 @@ const PembukaanPage = () => {
                 let needUpdate = false;
 
                 const monthMapping = {
-                  "jan": "januari", "feb": "februari", "mar": "maret", "apr": "april",
-                  "mei": "mei", "jun": "juni", "jul": "juli", "agt": "agustus", "sep": "september",
-                  "okt": "oktober", "nov": "november", "des": "desember"
+                  jan: "januari",
+                  feb: "februari",
+                  mar: "maret",
+                  apr: "april",
+                  mei: "mei",
+                  jun: "juni",
+                  jul: "juli",
+                  agt: "agustus",
+                  sep: "september",
+                  okt: "oktober",
+                  nov: "november",
+                  des: "desember",
                 };
 
                 for (const [shortM, fullM] of Object.entries(monthMapping)) {
                   const yearShort = yearNum.slice(-2);
                   if (
-                    (detailText.toLowerCase().includes(shortM) || detailText.toLowerCase().includes(fullM)) &&
-                    (detailText.includes(yearShort) || detailText.includes(yearNum))
+                    (detailText.toLowerCase().includes(shortM) ||
+                      detailText.toLowerCase().includes(fullM)) &&
+                    (detailText.includes(yearShort) ||
+                      detailText.includes(yearNum))
                   ) {
-                    if (updatedMonthsMap[fullM] && updatedMonthsMap[fullM].status === "lunas") {
+                    if (
+                      updatedMonthsMap[fullM] &&
+                      updatedMonthsMap[fullM].status === "lunas"
+                    ) {
                       updatedMonthsMap[fullM] = {
                         ...updatedMonthsMap[fullM],
                         amount: 0,
                         status: "belum_bayar",
                         tanggal_bayar: null,
                         cancelled_at: new Date().toISOString(),
-                        cancelled_by: userData?.nama || "Admin"
+                        cancelled_by: userData?.nama || "Admin",
                       };
                       needUpdate = true;
                     }
@@ -850,7 +1388,7 @@ const PembukaanPage = () => {
                 if (needUpdate) {
                   await firestoreService.update("kkData", kk.id, {
                     [pKey]: updatedMonthsMap,
-                    updatedAt: new Date()
+                    updatedAt: new Date(),
                   });
                 }
               }
@@ -980,7 +1518,7 @@ const PembukaanPage = () => {
   const exportToPDF = () => {
     try {
       const doc = new jsPDF();
-      const ttd = getPenandatanganInfo(); 
+      const ttd = getPenandatanganInfo();
 
       doc.setFontSize(16);
       doc.text("Histori Pembukuan Keuangan", 14, 15);
@@ -1095,14 +1633,31 @@ const PembukaanPage = () => {
   };
 
   const currentTtd = getPenandatanganInfo();
-  
-  const activeSelectedSubRek = [...defaultSubRekenings, ...subRekeningKegiatanData].find(
-    (sr) => sr.id.toString() === formData.id_sub_rekening_asal
-  );
-  const activeSubRekUraianLower = activeSelectedSubRek?.uraian?.toLowerCase() || "";
-  const showSpecialInput = 
-    activeSubRekUraianLower.includes("donatur pembangunan") || 
+
+  const activeSelectedSubRek = [
+    ...defaultSubRekenings,
+    ...subRekeningKegiatanData,
+  ].find((sr) => sr.id.toString() === formData.id_sub_rekening_asal);
+
+  const activeSubRekId = String(activeSelectedSubRek?.id || "");
+  const isSuratHutangMode = activeSubRekId === "1.18" || activeSubRekId === "1.19";
+  const isPembayaranHutangMode =
+    activeSubRekId === "2.16" || activeSubRekId === "2.17";
+
+  const activeSubRekUraianLower =
+    activeSelectedSubRek?.uraian?.toLowerCase() || "";
+  const showSpecialInput =
+    activeSubRekUraianLower.includes("donatur pembangunan") ||
     activeSubRekUraianLower.includes("pemanfaatan/peminjaman aset rt");
+
+  const jumlahBayarNumeric = Number.parseFloat(
+    String(formData.jumlah || "").replace(/\s/g, "")
+  ) || 0;
+  const sisaHutangSetelahBayar = Math.max(
+    0,
+    Number(formData.sisa_hutang || 0) - jumlahBayarNumeric
+  );
+  const maxDueDateStr = getMaxDueDate(formData.tanggal);
 
   return (
     <div className="p-6">
@@ -1248,7 +1803,7 @@ const PembukaanPage = () => {
           />
           <input
             type="text"
-            placeholder="Cari data dalam tabel (Uraian, Keterangan, Nama Donatur/Peminjam)..."
+            placeholder="Cari data dalam tabel (Uraian, Keterangan, Nama Donatur/Peminjam, Sumber Dana)..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -1318,11 +1873,11 @@ const PembukaanPage = () => {
                             : ""
                         }
                       >
-                        {item.detail || item.uraian || "-"}
+                        {item.detail || item.keterangan || item.uraian || "-"}
                       </span>
                     </td>
                     <td className="border border-gray-400 px-3 py-2 text-sm font-medium text-blue-700">
-                      {item.nama_donatur || "-"}
+                      {item.nama_donatur || item.sumber_dana || "-"}
                     </td>
                     <td className="border border-gray-400 px-3 py-2 text-sm text-right">
                       {formatCurrency(item.penerimaan || 0)}
@@ -1451,36 +2006,19 @@ const PembukaanPage = () => {
             </div>
 
             <form onSubmit={handleSubmit} className="p-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  No Arsip (Otomatis)
-                </label>
-                <input
-                  type="text"
-                  value={formData.no_arsip}
-                  readOnly
-                  className="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-100 text-gray-600 font-mono cursor-not-allowed"
-                />
-                {/* <p className="text-xs text-gray-500 mt-1">
-                  *Format nomor arsip: 6 angka acak dan bulan berjalan (contoh: 123456.11) dan tidak dapat diubah.
-                </p> */}
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Tanggal
-                </label>
-                <input
-                  type="date"
-                  value={formData.tanggal}
-                  onChange={(e) =>
-                    setFormData({ ...formData, tanggal: e.target.value })
-                  }
-                  max={new Date().toISOString().split("T")[0]}
-                  className="w-full px-3 py-2 border rounded-md"
-                  required
-                />
-              </div>
+              {!isPembayaranHutangMode && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    No Arsip {isSuratHutangMode ? "Surat Hutang" : "(Otomatis)"}
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.no_arsip}
+                    readOnly
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-100 text-gray-600 font-mono cursor-not-allowed"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -1499,6 +2037,13 @@ const PembukaanPage = () => {
                             kas_type: e.target.value,
                             id_sub_rekening_asal: "",
                             id_sub_rekening_tujuan: "",
+                            id_surat_hutang: "",
+                            no_arsip_surat_hutang: "",
+                            uraian_surat_hutang: "",
+                            nilai_hutang: 0,
+                            total_dibayarkan_sebelumnya: 0,
+                            sisa_hutang: 0,
+                            tanggal_jatuh_tempo_hutang: "",
                           })
                         }
                         disabled={
@@ -1534,7 +2079,15 @@ const PembukaanPage = () => {
                           setFormData({
                             ...formData,
                             jenis_pembukuan: e.target.value,
+                            id_sub_rekening_asal: "",
                             id_sub_rekening_tujuan: "",
+                            id_surat_hutang: "",
+                            no_arsip_surat_hutang: "",
+                            uraian_surat_hutang: "",
+                            nilai_hutang: 0,
+                            total_dibayarkan_sebelumnya: 0,
+                            sisa_hutang: 0,
+                            tanggal_jatuh_tempo_hutang: "",
                           })
                         }
                         className="mr-2"
@@ -1551,22 +2104,185 @@ const PembukaanPage = () => {
                 </label>
                 <select
                   value={formData.id_sub_rekening_asal}
-                  onChange={(e) =>
-                    setFormData({
-                      ...formData,
-                      id_sub_rekening_asal: e.target.value,
-                    })
-                  }
+                  onChange={(e) => {
+                    const newVal = e.target.value;
+                    setFormData((prev) => ({
+                      ...prev,
+                      id_sub_rekening_asal: newVal,
+                      sumber_dana: "",
+                      tanggal_jatuh_tempo: "",
+                      id_surat_hutang: "",
+                      no_arsip_surat_hutang: "",
+                      uraian_surat_hutang: "",
+                      nilai_hutang: 0,
+                      total_dibayarkan_sebelumnya: 0,
+                      sisa_hutang: 0,
+                      tanggal_jatuh_tempo_hutang: "",
+                      jumlah: "",
+                      terbilang: "",
+                      keterangan: "",
+                    }));
+                  }}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md"
                   required
                 >
-                  <option value="">-- Pilih Sub Rekening Asal --</option>
+                  <option value="">-- Pilih Kelompok Pembukuan --</option>
                   {getAvailableSubRekening().map((sr) => (
                     <option key={sr.id} value={sr.id}>
-                      {sr.uraian} {sr.is_locked ? "(Terkunci)" : ""}
+                      {sr.id} - {sr.uraian} {sr.is_locked ? "(Terkunci)" : ""}
                     </option>
                   ))}
                 </select>
+              </div>
+
+              {/* FIELD TAMBAHAN KHUSUS SURAT HUTANG (1.18, 1.19): SUMBER DANA */}
+              {isSuratHutangMode && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Sumber Dana / Nama Pihak Ke III{" "}
+                    <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={formData.sumber_dana}
+                    onChange={(e) =>
+                      setFormData({ ...formData, sumber_dana: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                    placeholder="Masukkan sumber dana / nama pihak ke III..."
+                    required
+                  />
+                </div>
+              )}
+
+              {/* FIELD KHUSUS PEMBAYARAN HUTANG (2.16, 2.17) */}
+              {isPembayaranHutangMode && (
+                <div className="p-4 bg-amber-50 border border-amber-200 rounded-md space-y-4">
+                  <h3 className="text-sm font-semibold text-amber-900">
+                    Detail Pembayaran Surat Hutang / Pinjaman Pihak Ke III
+                  </h3>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Cari No Arsip / Sumber Dana
+                    </label>
+                    <input
+                      type="text"
+                      value={suratHutangSearch}
+                      onChange={(e) => setSuratHutangSearch(e.target.value)}
+                      placeholder="Ketik no arsip atau nama pihak ke III..."
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md bg-white text-sm mb-2"
+                    />
+
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      No Arsip Surat Hutang (Belum Lunas){" "}
+                      <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      value={formData.id_surat_hutang}
+                      onChange={(e) => handleSelectSuratHutang(e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md bg-white"
+                      required
+                    >
+                      <option value="">
+                        -- Pilih No Arsip Surat Hutang --
+                      </option>
+                      {unpaidSuratHutangList.map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.no_arsip} - {h.sumber_dana || "-"}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-1">
+                      Uraian Surat Hutang
+                    </label>
+                    <textarea
+                      value={formData.uraian_surat_hutang}
+                      readOnly
+                      rows={2}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-100 text-gray-700 text-sm"
+                      placeholder="Otomatis terisi dari keterangan surat hutang..."
+                    />
+                  </div>
+
+                  <div className="p-3 bg-white border border-amber-200 rounded-md space-y-2">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                      Rincian Surat Hutang
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+                      <div>
+                        <span className="text-xs text-gray-500 block">
+                          Nilai Hutang
+                        </span>
+                        <span className="font-bold text-gray-900">
+                          {formatCurrency(formData.nilai_hutang)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-gray-500 block">
+                          Total Dibayarkan
+                        </span>
+                        <span className="font-bold text-blue-700">
+                          {formatCurrency(formData.total_dibayarkan_sebelumnya)}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-xs text-gray-500 block">
+                          Sisa Hutang
+                        </span>
+                        <span className="font-bold text-rose-600">
+                          {formatCurrency(sisaHutangSetelahBayar)}
+                        </span>
+                      </div>
+                    </div>
+                    {formData.tanggal_jatuh_tempo_hutang && (
+                      <div className="text-xs text-gray-600 pt-1 border-t border-gray-100">
+                        Jatuh Tempo Surat Hutang:{" "}
+                        <span className="font-semibold">
+                          {formatDate(formData.tanggal_jatuh_tempo_hutang)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TANGGAL PEMBUKUAN */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  {isPembayaranHutangMode
+                    ? "Tanggal Pembukuan"
+                    : "Tanggal"}
+                </label>
+                <input
+                  type="date"
+                  value={formData.tanggal}
+                  onChange={(e) => {
+                    const nextTgl = e.target.value;
+                    const nextMaxDue = getMaxDueDate(nextTgl);
+                    setFormData((prev) => ({
+                      ...prev,
+                      tanggal: nextTgl,
+                      tanggal_jatuh_tempo:
+                        prev.tanggal_jatuh_tempo &&
+                        nextMaxDue &&
+                        prev.tanggal_jatuh_tempo > nextMaxDue
+                          ? ""
+                          : prev.tanggal_jatuh_tempo,
+                    }));
+                  }}
+                  max={
+                    isPembayaranHutangMode &&
+                    formData.tanggal_jatuh_tempo_hutang
+                      ? formData.tanggal_jatuh_tempo_hutang
+                      : new Date().toISOString().split("T")[0]
+                  }
+                  className="w-full px-3 py-2 border rounded-md"
+                  required
+                />
               </div>
 
               {/* INPUT KONDISIONAL UNTUK DONATUR & PEMANFAATAN ASET RT */}
@@ -1625,18 +2341,28 @@ const PembukaanPage = () => {
                   {formData.tipe_donatur === "warga" ? (
                     <div>
                       <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Pilih Kepala Keluarga / Warga <span className="text-red-500">*</span>
+                        Pilih Kepala Keluarga / Warga{" "}
+                        <span className="text-red-500">*</span>
                       </label>
                       <select
                         value={formData.id_warga_kk}
                         onChange={(e) => {
                           const wId = e.target.value;
-                          const selectedWarga = kkList.find((w) => w.id.toString() === wId.toString());
+                          const selectedWarga = kkList.find(
+                            (w) => w.id.toString() === wId.toString()
+                          );
                           setFormData({
                             ...formData,
                             id_warga_kk: wId,
-                            nama_donatur: selectedWarga?.nama_kepala_keluarga || selectedWarga?.nama || "",
-                            no_wa_donatur: selectedWarga?.no_hp || selectedWarga?.no_wa || selectedWarga?.no_telepon || "",
+                            nama_donatur:
+                              selectedWarga?.nama_kepala_keluarga ||
+                              selectedWarga?.nama ||
+                              "",
+                            no_wa_donatur:
+                              selectedWarga?.no_hp ||
+                              selectedWarga?.no_wa ||
+                              selectedWarga?.no_telepon ||
+                              "",
                           });
                         }}
                         className="w-full px-3 py-2 border border-gray-300 rounded-md bg-white"
@@ -1645,17 +2371,26 @@ const PembukaanPage = () => {
                         <option value="">-- Pilih Warga --</option>
                         {kkList.map((w) => (
                           <option key={w.id} value={w.id}>
-                            {w.nama_kepala_keluarga || w.nama} {w.no_hp || w.no_wa ? `(HP: ${w.no_hp || w.no_wa})` : "(No HP Kosong)"}
+                            {w.nama_kepala_keluarga || w.nama}{" "}
+                            {w.no_hp || w.no_wa
+                              ? `(HP: ${w.no_hp || w.no_wa})`
+                              : "(No HP Kosong)"}
                           </option>
                         ))}
                       </select>
                       {formData.id_warga_kk && (
                         <div className="mt-2 p-2 bg-white border border-green-200 rounded-md">
                           <p className="text-xs text-gray-700">
-                            Nama: <b className="text-blue-700">{formData.nama_donatur}</b>
+                            Nama:{" "}
+                            <b className="text-blue-700">
+                              {formData.nama_donatur}
+                            </b>
                           </p>
                           <p className="text-xs text-gray-700 mt-1">
-                            Nomor WhatsApp: <b className="text-green-700">{formData.no_wa_donatur || "Tidak tersedia"}</b> 
+                            Nomor WhatsApp:{" "}
+                            <b className="text-green-700">
+                              {formData.no_wa_donatur || "Tidak tersedia"}
+                            </b>
                           </p>
                         </div>
                       )}
@@ -1670,7 +2405,10 @@ const PembukaanPage = () => {
                           type="text"
                           value={formData.nama_donatur}
                           onChange={(e) =>
-                            setFormData({ ...formData, nama_donatur: e.target.value })
+                            setFormData({
+                              ...formData,
+                              nama_donatur: e.target.value,
+                            })
                           }
                           className="w-full px-3 py-2 border rounded-md bg-white"
                           placeholder="Masukkan nama lengkap..."
@@ -1680,7 +2418,7 @@ const PembukaanPage = () => {
 
                       <div>
                         <label className="block text-sm font-medium text-gray-700 mb-1">
-                          Nomor WhatsApp <span className="text-red-500">*</span>
+                          Nomor WhatsApp
                         </label>
                         <div className="flex rounded-md shadow-sm">
                           <span className="inline-flex items-center px-3 rounded-l-md border border-r-0 border-gray-300 bg-gray-100 text-gray-600 text-sm font-bold">
@@ -1690,15 +2428,18 @@ const PembukaanPage = () => {
                             type="text"
                             value={formData.no_wa_donatur}
                             onChange={(e) =>
-                              setFormData({ ...formData, no_wa_donatur: e.target.value })
+                              setFormData({
+                                ...formData,
+                                no_wa_donatur: e.target.value,
+                              })
                             }
                             className="flex-1 min-w-0 block w-full px-3 py-2 rounded-none rounded-r-md border border-gray-300 bg-white"
                             placeholder="81234567890 (tanpa 0 di depan)"
-                            required
                           />
                         </div>
                         <p className="text-xs text-gray-500 mt-1">
-                          *Jangan ketik 0 atau +62 di depan nomor (cukup nomor setelahnya).
+                          *Jangan ketik 0 atau +62 di depan nomor (cukup nomor
+                          setelahnya).
                         </p>
                       </div>
                     </>
@@ -1706,21 +2447,7 @@ const PembukaanPage = () => {
                 </div>
               )}
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Keterangan
-                </label>
-                <textarea
-                  value={formData.keterangan}
-                  onChange={(e) =>
-                    setFormData({ ...formData, keterangan: e.target.value })
-                  }
-                  className="w-full px-3 py-2 border rounded-md"
-                  rows={3}
-                  placeholder="Masukkan keterangan tambahan..."
-                />
-              </div>
-
+              {/* JUMLAH */}
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Jumlah
@@ -1736,11 +2463,30 @@ const PembukaanPage = () => {
                       const formatted = formatCurrencyInput(e.target.value);
                       const num =
                         Number(String(formatted).replace(/\s/g, "")) || 0;
-                      setFormData({
-                        ...formData,
+
+                      if (isPembayaranHutangMode && num > formData.sisa_hutang) {
+                        Swal.fire({
+                          icon: "warning",
+                          title: "Melebihi Sisa Hutang",
+                          text: `Jumlah tidak boleh melebihi sisa hutang (${formatCurrency(
+                            formData.sisa_hutang
+                          )}).`,
+                        });
+                        return;
+                      }
+
+                      const suratObj = (hutangData || []).find(
+                        (h) => h.id === formData.id_surat_hutang
+                      );
+
+                      setFormData((prev) => ({
+                        ...prev,
                         jumlah: formatted,
                         terbilang: toTerbilang(num),
-                      });
+                        keterangan: isPembayaranHutangMode
+                          ? buildKeteranganPembayaranHutang(suratObj, num)
+                          : prev.keterangan,
+                      }));
                     }}
                     className="w-full pl-12 pr-3 py-2 border rounded-md"
                     placeholder="999 999 999"
@@ -1748,6 +2494,36 @@ const PembukaanPage = () => {
                   />
                 </div>
               </div>
+
+              {/* FIELD TAMBAHAN KHUSUS SURAT HUTANG (1.18, 1.19): TANGGAL JATUH TEMPO */}
+              {isSuratHutangMode && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Tanggal Jatuh Tempo / Akhir Pembayaran{" "}
+                    <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={formData.tanggal_jatuh_tempo}
+                    min={formData.tanggal || undefined}
+                    max={maxDueDateStr || undefined}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        tanggal_jatuh_tempo: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md"
+                    required
+                  />
+                  {maxDueDateStr && (
+                    <p className="text-xs text-gray-500 mt-1">
+                      *Maksimal 3 tahun dari tanggal pembukuan (s.d.{" "}
+                      {formatDate(maxDueDateStr)}).
+                    </p>
+                  )}
+                </div>
+              )}
 
               {formData.terbilang && (
                 <div>
@@ -1762,6 +2538,32 @@ const PembukaanPage = () => {
                   />
                 </div>
               )}
+
+              {/* KETERANGAN */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Keterangan
+                </label>
+                <textarea
+                  value={formData.keterangan}
+                  readOnly={isPembayaranHutangMode}
+                  onChange={(e) =>
+                    setFormData({ ...formData, keterangan: e.target.value })
+                  }
+                  className={`w-full px-3 py-2 border rounded-md ${
+                    isPembayaranHutangMode
+                      ? "bg-gray-100 text-gray-700 cursor-not-allowed"
+                      : ""
+                  }`}
+                  rows={3}
+                  placeholder={
+                    isPembayaranHutangMode
+                      ? "Otomatis terisi..."
+                      : "Masukkan keterangan tambahan..."
+                  }
+                  required={!isPembayaranHutangMode}
+                />
+              </div>
 
               <div className="mt-6 flex justify-end gap-3">
                 <button
@@ -1837,6 +2639,26 @@ const PembukaanPage = () => {
                       : "Unchecked"}
                   </p>
                 </div>
+                {selectedDetail.sumber_dana && (
+                  <div>
+                    <p className="text-sm font-medium text-gray-700">
+                      Sumber Dana / Pihak Ke III
+                    </p>
+                    <p className="text-sm text-gray-900 font-semibold">
+                      {selectedDetail.sumber_dana}
+                    </p>
+                  </div>
+                )}
+                {selectedDetail.tanggal_jatuh_tempo && (
+                  <div>
+                    <p className="text-sm font-medium text-gray-700">
+                      Tanggal Jatuh Tempo
+                    </p>
+                    <p className="text-sm text-gray-900">
+                      {formatDate(selectedDetail.tanggal_jatuh_tempo)}
+                    </p>
+                  </div>
+                )}
                 <div className="col-span-2">
                   <p className="text-sm font-medium text-gray-700">Uraian</p>
                   <p className="text-sm text-gray-900">
@@ -1846,13 +2668,24 @@ const PembukaanPage = () => {
                 {selectedDetail.nama_donatur && (
                   <>
                     <div>
-                      <p className="text-sm font-medium text-gray-700">Nama / Peminjam</p>
+                      <p className="text-sm font-medium text-gray-700">
+                        Nama / Peminjam
+                      </p>
                       <p className="text-sm text-blue-700 font-semibold">
-                        {selectedDetail.nama_donatur} ({selectedDetail.tipe_donatur === "warga" ? "Warga" : "Non-Warga"})
+                        {selectedDetail.nama_donatur}{" "}
+                        {selectedDetail.tipe_donatur
+                          ? `(${
+                              selectedDetail.tipe_donatur === "warga"
+                                ? "Warga"
+                                : "Non-Warga"
+                            })`
+                          : ""}
                       </p>
                     </div>
                     <div>
-                      <p className="text-sm font-medium text-gray-700">No WhatsApp</p>
+                      <p className="text-sm font-medium text-gray-700">
+                        No WhatsApp
+                      </p>
                       <p className="text-sm text-gray-900">
                         {selectedDetail.no_wa_donatur || "-"}
                       </p>
