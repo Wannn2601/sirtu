@@ -23,6 +23,104 @@ const MONTH_KEYS = [
   "desember",
 ]
 
+const KATEGORI_OPTIONS = [
+  "Tempat Tinggal",
+  "Tempat Usaha",
+  "Kantor",
+  "Kos/Perseorangan",
+]
+
+const DEFAULT_KATEGORI = "Tempat Tinggal"
+
+const normalizeKategori = (rawKategori) => {
+  const cleaned = String(rawKategori || "")
+    .trim()
+    .toLowerCase()
+
+  if (!cleaned) return DEFAULT_KATEGORI
+
+  const matched = KATEGORI_OPTIONS.find(
+    (opt) => opt.toLowerCase() === cleaned,
+  )
+  if (matched) return matched
+
+  if (
+    cleaned.includes("kos") ||
+    cleaned.includes("perseorangan") ||
+    cleaned.includes("kontrakan")
+  ) {
+    return "Kos/Perseorangan"
+  }
+  if (
+    cleaned.includes("usaha") ||
+    cleaned.includes("toko") ||
+    cleaned.includes("warung")
+  ) {
+    return "Tempat Usaha"
+  }
+  if (cleaned.includes("kantor") || cleaned.includes("instansi")) {
+    return "Kantor"
+  }
+  if (
+    cleaned.includes("tinggal") ||
+    cleaned.includes("rumah") ||
+    cleaned.includes("hunian")
+  ) {
+    return "Tempat Tinggal"
+  }
+
+  return DEFAULT_KATEGORI
+}
+
+const resolveWargaKategori = (warga) =>
+  normalizeKategori(warga?.kategori || warga?.kategori_akun)
+
+const parseBulanBerlaku = (rate) => {
+  const raw = String(rate?.bulan_berlaku || "").trim()
+  if (raw.includes("-")) {
+    const [p1, p2] = raw.split("-").map((s) => Number.parseInt(s, 10))
+    if (Number.isFinite(p1) && Number.isFinite(p2)) {
+      if (p1 >= 1 && p1 <= 12 && p2 >= 1900) {
+        return { bulan: p1, tahun: p2 }
+      }
+      if (p1 >= 1900 && p2 >= 1 && p2 <= 12) {
+        return { bulan: p2, tahun: p1 }
+      }
+    }
+  }
+
+  const bulan = Number.parseInt(rate?.bulan, 10)
+  const tahun = Number.parseInt(rate?.tahun, 10)
+  if (
+    Number.isFinite(bulan) &&
+    Number.isFinite(tahun) &&
+    bulan >= 1 &&
+    bulan <= 12
+  ) {
+    return { bulan, tahun }
+  }
+
+  return null
+}
+
+const pickRateForKategori = (candidates, kategori) => {
+  if (!Array.isArray(candidates) || candidates.length === 0) return null
+  const targetCat = normalizeKategori(kategori).toLowerCase()
+
+  const exactCatRate = candidates.find(
+    (r) =>
+      String(r.kategori || r.kategori_akun || "")
+        .trim()
+        .toLowerCase() === targetCat,
+  )
+  if (exactCatRate) return exactCatRate
+
+  const generalRate = candidates.find(
+    (r) => !String(r.kategori || r.kategori_akun || "").trim(),
+  )
+  return generalRate || candidates[0]
+}
+
 const safeParseJSON = (raw) => {
   if (!raw) return null
   try {
@@ -178,17 +276,6 @@ const DashboardPage = () => {
     const rawLevel = currentUser?.level_akun || ""
     return String(rawLevel).trim() || "-"
   }, [currentUser])
-
-  useEffect(() => {
-    console.log("=== CEK LOG LEVEL USER ===")
-    console.log("state?.auth:", state?.auth)
-    console.log("state?.auth?.userLevel:", state?.auth?.userLevel)
-    console.log("currentUser:", currentUser)
-    console.log("currentUser?.level:", currentUser?.level)
-    console.log("currentUser?.level_akun:", currentUser?.level_akun)
-    console.log("levelAkses (hasil akhir):", levelAkses)
-    console.log("===========================")
-  }, [state?.auth, currentUser, levelAkses])
 
   const namaKkLogin =
     currentUser?.nama_kepala_keluarga ||
@@ -363,37 +450,41 @@ const DashboardPage = () => {
     const saldoKeuangan =
       totalPenerimaan - totalPengeluaran + saldoKasBulanLalu
 
-    // Piutang IPL Warga: akumulasi tunggakan iuran warga yang belum dibayar
-    const getNominalForMonth = (monthKey, year) => {
+    // Piutang IPL Warga: disamakan dengan Laporan Iuran Warga
+    const getNominalForMonth = (monthKey, year, kategori = DEFAULT_KATEGORI) => {
       const monthIndex = MONTH_KEYS.indexOf(monthKey) + 1
-      const key = `${monthIndex}-${year}`
-      const keyZeroPad = `${String(monthIndex).padStart(2, "0")}-${year}`
-
-      let rate = iurRates.find((r) => {
-        const formatted = (r.bulan_berlaku || "").replace(/^(\d{1})-/, "$1-")
-        return (
-          formatted === key ||
-          formatted === keyZeroPad ||
-          (Number(r.bulan) === monthIndex && Number(r.tahun) === year)
-        )
-      })
-
-      if (!rate && iurRates.length > 0) {
-        const sortedRates = [...iurRates].sort((a, b) => {
-          const [mA, yA] = (a.bulan_berlaku || "1-2026").split("-").map(Number)
-          const [mB, yB] = (b.bulan_berlaku || "1-2026").split("-").map(Number)
-          return yA * 12 + mA - (yB * 12 + mB)
-        })
-
-        const validRates = sortedRates.filter((r) => {
-          const [m, y] = (r.bulan_berlaku || "1-2026").split("-").map(Number)
-          return y * 12 + m <= year * 12 + monthIndex
-        })
-
-        rate = validRates.length > 0 ? validRates[validRates.length - 1] : sortedRates[0]
+      if (monthIndex <= 0 || !Array.isArray(iurRates) || iurRates.length === 0) {
+        return 0
       }
 
-      return rate ? Number(rate.besaran_iuran) || 0 : 15000
+      const ratesInYear = iurRates
+        .map((rate) => ({ rate, parsed: parseBulanBerlaku(rate) }))
+        .filter(
+          ({ parsed }) =>
+            parsed && parsed.tahun === year && parsed.bulan <= monthIndex,
+        )
+        .sort((a, b) => {
+          if (b.parsed.bulan !== a.parsed.bulan) {
+            return b.parsed.bulan - a.parsed.bulan
+          }
+          const timeA =
+            Date.parse(a.rate.updatedAt || a.rate.createdAt || 0) || 0
+          const timeB =
+            Date.parse(b.rate.updatedAt || b.rate.createdAt || 0) || 0
+          return timeB - timeA
+        })
+
+      if (ratesInYear.length === 0) {
+        return 0
+      }
+
+      const latestMonth = ratesInYear[0].parsed.bulan
+      const latestMonthCandidates = ratesInYear
+        .filter((entry) => entry.parsed.bulan === latestMonth)
+        .map((entry) => entry.rate)
+
+      const selectedRate = pickRateForKategori(latestMonthCandidates, kategori)
+      return selectedRate ? Number(selectedRate.besaran_iuran) || 0 : 0
     }
 
     const getAdjustedPaymentStatus = (warga, monthKey, year, nominalAmount) => {
@@ -473,11 +564,16 @@ const DashboardPage = () => {
     const piutangIplWarga = Array.isArray(kkData)
       ? kkData.reduce((sumAllWarga, w) => {
           let totalTunggakanWarga = 0
+          const kategori = resolveWargaKategori(w)
 
           MONTH_KEYS.forEach((monthKey, index) => {
             const monthNumber = index + 1
             const raw = w[`payments_${selectedYear}`]?.[monthKey] || null
-            const nominal = getNominalForMonth(monthKey, selectedYear)
+            const nominal = getNominalForMonth(
+              monthKey,
+              selectedYear,
+              kategori,
+            )
 
             const base = {
               amount: raw?.amount ?? nominal,
@@ -522,10 +618,13 @@ const DashboardPage = () => {
             }
 
             const nominalRate =
-              base.originalAmount || getNominalForMonth(monthKey, selectedYear)
+              typeof base.originalAmount === "number"
+                ? base.originalAmount
+                : getNominalForMonth(monthKey, selectedYear, kategori)
+
             const isFutureMonthInCurrentYear =
-              selectedYear === currentRealYear && monthNumber > currentRealMonth
-            const isPastOrCurrentYear = selectedYear <= currentRealYear
+              selectedYear === currentRealYear && monthNumber >= currentRealMonth
+            const isPastOrCurrentYear = selectedYear < currentRealYear
 
             if (base.isPembebasan || base.isPenghapusan || base.isReward) {
               return
@@ -536,7 +635,7 @@ const DashboardPage = () => {
                 base.status !== "lunas" &&
                 (isPastOrCurrentYear || !isFutureMonthInCurrentYear)
               ) {
-                totalTunggakanWarga += base.amount > 0 ? base.amount : nominalRate
+                totalTunggakanWarga += base.amount || 0
               }
               return
             }
@@ -599,23 +698,6 @@ const DashboardPage = () => {
                 <span className="uppercase font-bold">{levelAkses}</span>
               </p>
             </div>
-
-            {/* {String(levelAkses).toLowerCase() === "superadmin" && (
-              <motion.button
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
-                onClick={handleSyncToFirebase}
-                disabled={syncing}
-                className="bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-lg flex items-center space-x-2 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
-              >
-                {syncing ? (
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white" />
-                ) : (
-                  <Database className="w-4 h-4" />
-                )}
-                <span>{syncing ? "Syncing..." : "Sync ke Firebase"}</span>
-              </motion.button>
-            )} */}
           </div>
         </motion.div>
       </div>
@@ -767,9 +849,6 @@ const DashboardPage = () => {
                   </span>
                 </p>
               </div>
-              {/* <p className="text-xs text-gray-500 pt-2">
-                IV. Saldo Kas (I - II) + III
-              </p> */}
             </div>
             <div className="bg-emerald-500 p-3 rounded-lg">
               <Wallet className="w-6 h-6 text-white" />

@@ -53,7 +53,46 @@ const AGAMA_OPTIONS = [
   "Lain-Lain",
 ];
 
+const PENDIDIKAN_TERAKHIR_OPTIONS = [
+  "S3",
+  "S2",
+  "S1",
+  "D IV",
+  "D III",
+  "SMA",
+  "SMP",
+  "SD",
+  "Tidak sekolah",
+];
+
 const toUpperNama = (val) => String(val || "").toUpperCase();
+
+const normalizePhoneToPlus62 = (phone) => {
+  const raw = String(phone || "").trim();
+  if (!raw) return "";
+
+  const digits = raw.replace(/\D/g, "");
+  if (!digits) return raw.startsWith("+") ? "+" : "";
+
+  if (digits.startsWith("0")) {
+    return `+62${digits.slice(1)}`;
+  }
+  if (digits.startsWith("62")) {
+    return `+${digits}`;
+  }
+  return `+62${digits}`;
+};
+
+const resolveFirestoreDocId = (record) => {
+  if (!record || typeof record !== "object") return "";
+  const candidate =
+    record.docId ||
+    record._docId ||
+    record.firestoreId ||
+    record.user_doc_id ||
+    (typeof record.id === "string" ? record.id : "");
+  return String(candidate || "").trim();
+};
 
 const generateRandom8Chars = () => {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
@@ -65,10 +104,10 @@ const generateRandom8Chars = () => {
 };
 
 const resolveUsernameFromPhoneOrRandom = (phone) => {
-  const cleanedPhone = String(phone || "").trim();
-  const digitsOnly = cleanedPhone.replace(/\D/g, "");
+  const normalizedPhone = normalizePhoneToPlus62(phone);
+  const digitsOnly = normalizedPhone.replace(/\D/g, "");
   if (digitsOnly.length >= 6) {
-    return cleanedPhone;
+    return normalizedPhone;
   }
   return generateRandom8Chars();
 };
@@ -200,12 +239,12 @@ const DataKKPage = () => {
       file_gambar: null,
       file_surat_kontrak: null,
 
-      // Field tambahan warga pada saat membuat/mengelola KK
       nik: "",
       jenis_kelamin: "Laki-laki",
       tempat_lahir: "",
       tanggal_lahir: "",
       agama: "Islam",
+      pendidikan_terakhir: "",
       pekerjaan: "",
       kewarganegaraan: "WNI",
       status_perkawinan: "Kawin",
@@ -352,13 +391,15 @@ const DataKKPage = () => {
       return String(recordClientId || "").trim() === activeClientId;
     };
 
-    const editingId = editingKK?.id;
-    const editingLinkedUserId = editingKK?.user_doc_id || editingKK?.id_user;
+    const editingId = resolveFirestoreDocId(editingKK);
+    const editingLinkedUserId = String(
+      editingKK?.user_doc_id || editingKK?.id_user || ""
+    ).trim();
 
     const kkCountByLevel = (lvl) =>
       kkData.filter(
         (item) =>
-          item.id !== editingId &&
+          resolveFirestoreDocId(item) !== editingId &&
           matchesClient(item.id_client) &&
           String(item.level_akses || "").trim() === lvl
       ).length;
@@ -366,7 +407,8 @@ const DataKKPage = () => {
     const userCountByLevel = (lvl) =>
       usersList.filter((u) => {
         if (!matchesClient(u.id_client)) return false;
-        if (editingLinkedUserId && u.id === editingLinkedUserId) return false;
+        const uDocId = resolveFirestoreDocId(u);
+        if (editingLinkedUserId && uDocId === editingLinkedUserId) return false;
         if (
           editingKK &&
           ((editingKK.id_kk && u.id_kk === editingKK.id_kk) ||
@@ -414,7 +456,7 @@ const DataKKPage = () => {
     isCreate = false,
   }) => {
     const namaClean = String(namaKepalaKeluarga || "").trim();
-    const hpClean = String(noHp || "").trim();
+    const hpClean = normalizePhoneToPlus62(noHp);
     const kategoriLabel = String(kategori || "Tempat Tinggal").trim();
     const levelLabel = String(levelAkses || "Warga").trim();
     const levelLower = levelLabel.toLowerCase();
@@ -430,14 +472,31 @@ const DataKKPage = () => {
       )
     );
 
+    const expectedLinkedDocId = String(
+      existingKKDoc?.user_doc_id || existingKKDoc?.id_user || ""
+    ).trim();
+
     const matchedUser =
-      usersList.find(
-        (u) =>
-          (existingKKDoc?.user_doc_id && u.id === existingKKDoc.user_doc_id) ||
-          (existingKKDoc?.id_user && u.id === existingKKDoc.id_user) ||
-          (kkRecord?.id_kk && u.id_kk === kkRecord.id_kk) ||
-          (kkRecord?.nomor_kk && u.no_kk === kkRecord.nomor_kk)
-      ) || null;
+      usersList.find((u) => {
+        const uDocId = resolveFirestoreDocId(u);
+        if (expectedLinkedDocId && uDocId === expectedLinkedDocId) return true;
+        if (
+          kkRecord?.id_kk &&
+          String(u.id_kk || "").trim() === String(kkRecord.id_kk).trim()
+        ) {
+          return true;
+        }
+        if (
+          kkRecord?.nomor_kk &&
+          String(u.no_kk || "").trim() === String(kkRecord.nomor_kk).trim()
+        ) {
+          return true;
+        }
+        return false;
+      }) || null;
+
+    const targetUserDocId =
+      resolveFirestoreDocId(matchedUser) || expectedLinkedDocId;
 
     const username =
       matchedUser?.username || resolveUsernameFromPhoneOrRandom(hpClean);
@@ -500,7 +559,7 @@ const DataKKPage = () => {
       activeUser?.logo_url ||
       "";
 
-    if (matchedUser?.id) {
+    if (targetUserDocId) {
       const updateUserPayload = {
         Kelurahan: kelurahanVal,
         Negara: negaraVal,
@@ -514,8 +573,8 @@ const DataKKPage = () => {
         level_akun: levelLabel,
         level: levelLower,
         hp: hpClean,
-        id_kk: kkRecord?.id_kk || matchedUser.id_kk || "",
-        no_kk: kkRecord?.nomor_kk || matchedUser.no_kk || "",
+        id_kk: kkRecord?.id_kk || matchedUser?.id_kk || "",
+        no_kk: kkRecord?.nomor_kk || matchedUser?.no_kk || "",
         kabupaten_kota: kabKotaVal,
         kecamatan: kecamatanVal,
         nama: namaClean,
@@ -527,16 +586,16 @@ const DataKKPage = () => {
         updateUserPayload.password = password;
       }
 
-      await firestoreService.update("users", matchedUser.id, updateUserPayload);
-      return matchedUser.id;
+      await firestoreService.update("users", targetUserDocId, updateUserPayload);
+      return targetUserDocId;
     }
 
     if (!isCreate && !password && levelLabel === "Warga") {
-      return existingKKDoc?.user_doc_id || null;
+      return null;
     }
 
     const numericIds = usersList
-      .map((u) => Number(u.id))
+      .map((u) => Number(u.user_code ?? u.id))
       .filter((n) => Number.isFinite(n));
     const nextIntId =
       numericIds.length > 0 ? Math.max(...numericIds) + 1 : Date.now();
@@ -559,7 +618,7 @@ const DataKKPage = () => {
       date_bayar_terakhir: awalPakaiTemplate,
       email: "",
       hp: hpClean,
-      id: nextIntId,
+      user_code: nextIntId,
       id_client: idClientVal,
       id_kk: kkRecord?.id_kk || "",
       no_kk: kkRecord?.nomor_kk || "",
@@ -576,7 +635,7 @@ const DataKKPage = () => {
     };
 
     const createdDoc = await firestoreService.add("users", userPayload);
-    return createdDoc?.id || null;
+    return resolveFirestoreDocId(createdDoc) || null;
   };
 
   const getNextIdWargaForKK = (kkId, currentWargaList = wargaList) => {
@@ -613,7 +672,9 @@ const DataKKPage = () => {
       .filter(Boolean)
       .join(", ");
 
-    const teleponClean = String(kkRecord.no_hp || "").trim();
+    const teleponClean = normalizePhoneToPlus62(
+      kkRecord.no_hp || existingWarga?.no_telepon || ""
+    );
     const usernameWarga =
       existingWarga?.username || resolveUsernameFromPhoneOrRandom(teleponClean);
 
@@ -662,7 +723,11 @@ const DataKKPage = () => {
       negara: kkRecord.negara || "",
       nik: String(wargaFields?.nik || existingWarga?.nik || "").trim(),
       no_kk: kkRecord.nomor_kk || "",
-      no_telepon: teleponClean || existingWarga?.no_telepon || "+62",
+      no_telepon: teleponClean || "+62",
+      pendidikan_terakhir:
+        wargaFields?.pendidikan_terakhir ??
+        existingWarga?.pendidikan_terakhir ??
+        "",
       pekerjaan: wargaFields?.pekerjaan || existingWarga?.pekerjaan || "",
       provinsi: kkRecord.provinsi || "",
       rt: kkRecord.rt || "",
@@ -717,8 +782,9 @@ const DataKKPage = () => {
       existingWarga: targetWarga,
     });
 
-    if (targetWarga?.id) {
-      await firestoreService.update("wargaData", targetWarga.id, wargaPayload);
+    const targetWargaDocId = resolveFirestoreDocId(targetWarga);
+    if (targetWargaDocId) {
+      await firestoreService.update("wargaData", targetWargaDocId, wargaPayload);
     } else {
       await firestoreService.add("wargaData", {
         ...wargaPayload,
@@ -769,7 +835,7 @@ const DataKKPage = () => {
       let skippedCount = 0;
 
       for (const kk of sortedData) {
-        const kkKey = String(kk.id_kk || kk.id || "").trim();
+        const kkKey = String(kk.id_kk || resolveFirestoreDocId(kk) || "").trim();
         const namaKKUpper = toUpperNama(kk.nama_kepala_keluarga);
         const noKKClean = String(kk.nomor_kk || "").trim();
 
@@ -796,6 +862,7 @@ const DataKKPage = () => {
               ...kk,
               id_kk: kkKey,
               nama_kepala_keluarga: namaKKUpper,
+              no_hp: normalizePhoneToPlus62(kk.no_hp),
             },
             wargaFields: {
               status_hubungan_keluarga: "Kepala Keluarga",
@@ -803,6 +870,7 @@ const DataKKPage = () => {
               status_domisili: "Tinggal",
               kewarganegaraan: "WNI",
               agama: "Islam",
+              pendidikan_terakhir: kk.pendidikan_terakhir || "",
               jenis_kelamin: "Laki-laki",
             },
             now,
@@ -821,8 +889,9 @@ const DataKKPage = () => {
             (noKKClean && String(w.no_kk || "").trim() === noKKClean)
         ).length;
 
-        if (kk.id) {
-          await firestoreService.update("kkData", kk.id, {
+        const kkDocId = resolveFirestoreDocId(kk);
+        if (kkDocId) {
+          await firestoreService.update("kkData", kkDocId, {
             jumlah_warga: Math.max(
               Number(kk.jumlah_warga || 0),
               totalWargaForKK
@@ -886,12 +955,18 @@ const DataKKPage = () => {
       setLoading(true);
       const now = new Date();
       await Promise.all(
-        targets.map((kk) =>
-          firestoreService.update("kkData", kk.id, {
-            nama_kepala_keluarga: toUpperNama(kk.nama_kepala_keluarga),
-            updatedAt: now,
-          })
-        )
+        targets
+          .map((kk) => ({ docId: resolveFirestoreDocId(kk), kk }))
+          .filter(({ docId }) => Boolean(docId))
+          .map(({ docId }) =>
+            firestoreService.update("kkData", docId, {
+              nama_kepala_keluarga: toUpperNama(
+                targets.find((item) => resolveFirestoreDocId(item) === docId)
+                  ?.nama_kepala_keluarga
+              ),
+              updatedAt: now,
+            })
+          )
       );
 
       await loadKKData();
@@ -1031,6 +1106,7 @@ const DataKKPage = () => {
       const finalNamaKepala = toUpperNama(
         namaKepala || formData.nama_kepala_keluarga
       );
+      const normalizedHp = normalizePhoneToPlus62(formData.no_hp);
 
       const now = new Date();
 
@@ -1047,8 +1123,9 @@ const DataKKPage = () => {
         const resolvedKategori = formData.kategori || "Tempat Tinggal";
         const newKKPayload = {
           nomor_kk: formData.nomor_kk,
-          no_hp: formData.no_hp || "",
+          no_hp: normalizedHp,
           nama_kepala_keluarga: finalNamaKepala,
+          pendidikan_terakhir: formData.pendidikan_terakhir || "",
           alamat: formData.alamat,
           blok_hunian: formData.lokasi_hunian,
           no_rumah: formData.no_rumah,
@@ -1085,7 +1162,7 @@ const DataKKPage = () => {
           kategori: resolvedKategori,
           levelAkses: formData.level_akses || "Warga",
           password: trimmedPwd,
-          noHp: formData.no_hp || "",
+          noHp: normalizedHp,
           kkRecord: newKKPayload,
           now,
           existingKKDoc: null,
@@ -1103,6 +1180,11 @@ const DataKKPage = () => {
           now,
         });
       } else {
+        const editingKKDocId = resolveFirestoreDocId(editingKK);
+        if (!editingKKDocId) {
+          throw new Error("ID dokumen KK tidak valid.");
+        }
+
         const resolvedKategori = canManageAccountLevelAndPassword
           ? formData.kategori || editingKK.kategori || "Tempat Tinggal"
           : editingKK.kategori || "Tempat Tinggal";
@@ -1118,8 +1200,9 @@ const DataKKPage = () => {
 
         const editPayload = {
           nomor_kk: formData.nomor_kk,
-          no_hp: formData.no_hp || "",
+          no_hp: normalizedHp,
           nama_kepala_keluarga: finalNamaKepala,
+          pendidikan_terakhir: formData.pendidikan_terakhir || "",
           alamat: formData.alamat,
           blok_hunian: formData.lokasi_hunian,
           no_rumah: formData.no_rumah,
@@ -1149,14 +1232,15 @@ const DataKKPage = () => {
           updatedAt: now,
         };
 
-        let linkedUserDocId = editingKK.user_doc_id || null;
+        let linkedUserDocId =
+          resolveFirestoreDocId({ user_doc_id: editingKK.user_doc_id }) || null;
         if (canManageAccountLevelAndPassword) {
           linkedUserDocId = await upsertUserFromKK({
             namaKepalaKeluarga: finalNamaKepala,
             kategori: resolvedKategori,
             levelAkses: resolvedLevelAkses,
             password: trimmedPwd || undefined,
-            noHp: formData.no_hp || "",
+            noHp: normalizedHp,
             kkRecord: { ...editingKK, ...editPayload },
             now,
             existingKKDoc: editingKK,
@@ -1164,7 +1248,7 @@ const DataKKPage = () => {
           });
         }
 
-        await firestoreService.update("kkData", editingKK.id, {
+        await firestoreService.update("kkData", editingKKDocId, {
           ...editPayload,
           ...(linkedUserDocId ? { user_doc_id: linkedUserDocId } : {}),
         });
@@ -1214,8 +1298,12 @@ const DataKKPage = () => {
 
     if (result.isConfirmed) {
       try {
+        const kkDocId = resolveFirestoreDocId(kk);
+        if (!kkDocId) {
+          throw new Error("ID dokumen KK tidak valid.");
+        }
         setLoading(true);
-        await firestoreService.delete("kkData", kk.id);
+        await firestoreService.delete("kkData", kkDocId);
         await loadKKData();
         Swal.fire("Berhasil!", "Data KK berhasil dihapus.", "success");
       } catch (error) {
@@ -1268,13 +1356,15 @@ const DataKKPage = () => {
           (kk.nomor_kk && w.no_kk === kk.nomor_kk)
       ) || null;
 
+    const linkedDocId = String(kk.user_doc_id || kk.id_user || "").trim();
     const matchedUser =
       latestUsersList.find(
         (u) =>
-          (kk.user_doc_id && u.id === kk.user_doc_id) ||
-          (kk.id_user && u.id === kk.id_user) ||
-          (kk.id_kk && u.id_kk === kk.id_kk) ||
-          (kk.nomor_kk && u.no_kk === kk.nomor_kk)
+          (linkedDocId && resolveFirestoreDocId(u) === linkedDocId) ||
+          (kk.id_kk &&
+            String(u.id_kk || "").trim() === String(kk.id_kk).trim()) ||
+          (kk.nomor_kk &&
+            String(u.no_kk || "").trim() === String(kk.nomor_kk).trim())
       ) || null;
 
     setEditingWarga(matchedWarga);
@@ -1294,7 +1384,9 @@ const DataKKPage = () => {
       status_kk: kk.status_kk || "",
       nama_kepala_keluarga: upperNama,
       nomor_kk: kk.nomor_kk || "",
-      no_hp: kk.no_hp || matchedWarga?.no_telepon || "",
+      no_hp: normalizePhoneToPlus62(
+        kk.no_hp || matchedWarga?.no_telepon || ""
+      ),
       tanggal_terbit:
         kk.tanggal_terbit ||
         matchedWarga?.tanggal_terbit_kk ||
@@ -1316,6 +1408,8 @@ const DataKKPage = () => {
       tempat_lahir: matchedWarga?.tempat_lahir || "",
       tanggal_lahir: matchedWarga?.tanggal_lahir || "",
       agama: matchedWarga?.agama || "Islam",
+      pendidikan_terakhir:
+        kk.pendidikan_terakhir || matchedWarga?.pendidikan_terakhir || "",
       pekerjaan: matchedWarga?.pekerjaan || "",
       kewarganegaraan: matchedWarga?.kewarganegaraan || "WNI",
       status_perkawinan: matchedWarga?.status_perkawinan || "Kawin",
@@ -1492,6 +1586,7 @@ const DataKKPage = () => {
         "No",
         "Nama Kepala Keluarga",
         "Nomor KK",
+        "Pendidikan Terakhir",
         "Alamat",
         "Nomor HP",
         "Status Penduduk",
@@ -1501,6 +1596,7 @@ const DataKKPage = () => {
         idx + 1,
         kk.nama_kepala_keluarga || "-",
         kk.nomor_kk || "-",
+        kk.pendidikan_terakhir || "-",
         formatAlamatLengkap(kk),
         kk.no_hp || "-",
         kk.status_kk || "-",
@@ -1521,6 +1617,7 @@ const DataKKPage = () => {
       { wch: 6 },
       { wch: 24 },
       { wch: 22 },
+      { wch: 20 },
       { wch: 36 },
       { wch: 18 },
       { wch: 18 },
@@ -1570,6 +1667,7 @@ const DataKKPage = () => {
       idx + 1,
       kk.nama_kepala_keluarga || "-",
       kk.nomor_kk || "-",
+      kk.pendidikan_terakhir || "-",
       formatAlamatLengkap(kk),
       kk.no_hp || "-",
       kk.status_kk || "-",
@@ -1583,6 +1681,7 @@ const DataKKPage = () => {
           "No",
           "Nama Kepala Keluarga",
           "Nomor KK",
+          "Pendidikan",
           "Alamat",
           "Nomor HP",
           "Status Penduduk",
@@ -1593,13 +1692,14 @@ const DataKKPage = () => {
       styles: { fontSize: 8.5, cellPadding: 2 },
       headStyles: { fillColor: [30, 64, 175], textColor: 255 },
       columnStyles: {
-        0: { cellWidth: 12, halign: "center" },
-        1: { cellWidth: 44 },
-        2: { cellWidth: 38 },
-        3: { cellWidth: 68 },
-        4: { cellWidth: 30 },
+        0: { cellWidth: 10, halign: "center" },
+        1: { cellWidth: 40 },
+        2: { cellWidth: 34 },
+        3: { cellWidth: 24 },
+        4: { cellWidth: 60 },
         5: { cellWidth: 28 },
-        6: { cellWidth: 36 },
+        6: { cellWidth: 26 },
+        7: { cellWidth: 34 },
       },
     });
 
@@ -1750,6 +1850,34 @@ const DataKKPage = () => {
           {AGAMA_OPTIONS.map((ag) => (
             <option key={ag} value={ag}>
               {ag}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">
+          Pendidikan Terakhir
+        </label>
+        <select
+          value={formData.pendidikan_terakhir}
+          onChange={(e) =>
+            setFormData({ ...formData, pendidikan_terakhir: e.target.value })
+          }
+          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white"
+        >
+          <option value="">Pilih Pendidikan Terakhir</option>
+          {formData.pendidikan_terakhir &&
+            !PENDIDIKAN_TERAKHIR_OPTIONS.includes(
+              formData.pendidikan_terakhir
+            ) && (
+              <option value={formData.pendidikan_terakhir}>
+                {formData.pendidikan_terakhir}
+              </option>
+            )}
+          {PENDIDIKAN_TERAKHIR_OPTIONS.map((edu) => (
+            <option key={edu} value={edu}>
+              {edu}
             </option>
           ))}
         </select>
@@ -2069,10 +2197,11 @@ const DataKKPage = () => {
             const value = e.target.value;
             setFormData({ ...formData, nomor_kk: value });
 
+            const editingDocId = resolveFirestoreDocId(editingKK);
             const isDuplicate = kkData.some(
               (kk) =>
                 kk.nomor_kk === value &&
-                (!editingKK || kk.id !== editingKK.id)
+                (!editingKK || resolveFirestoreDocId(kk) !== editingDocId)
             );
 
             setKkError(isDuplicate ? "Nomor KK sudah terpakai" : "");
@@ -2090,9 +2219,15 @@ const DataKKPage = () => {
         </label>
         <input
           type="text"
-          placeholder="Contoh: 081234567890"
+          placeholder="Contoh: 081234567890 (+62)"
           value={formData.no_hp}
           onChange={(e) => setFormData({ ...formData, no_hp: e.target.value })}
+          onBlur={(e) =>
+            setFormData((prev) => ({
+              ...prev,
+              no_hp: normalizePhoneToPlus62(e.target.value),
+            }))
+          }
           className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
         />
       </div>
@@ -2325,7 +2460,7 @@ const DataKKPage = () => {
         >
           <option value="">Pilih Status</option>
           <option value="Tetap">Tetap</option>
-          <option value="Kontrak">Kontrak</option>
+          <option value="Kontrak">Kontrak/Tidak tetap</option>
         </select>
       </div>
       <div>
@@ -2384,6 +2519,15 @@ const DataKKPage = () => {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              {/* <button
+                type="button"
+                onClick={handleSendAllToWarga}
+                disabled={sendingAllWarga || loading || sortedData.length === 0}
+                className="flex items-center gap-2 px-4 py-2 bg-teal-600 text-white rounded-lg hover:bg-teal-700 disabled:opacity-50"
+              >
+                <SendHorizonal className="w-4 h-4" />
+                {sendingAllWarga ? "Mengirim..." : "Kirim ke Data Warga"}
+              </button> */}
               <button
                 type="button"
                 onClick={handleUppercaseAllKK}
@@ -2563,7 +2707,7 @@ const DataKKPage = () => {
                   <tbody className="bg-white divide-y divide-gray-200">
                     {paginatedData.map((kk, index) => (
                       <motion.tr
-                        key={kk.id}
+                        key={resolveFirestoreDocId(kk) || `${kk.nomor_kk}-${index}`}
                         initial={{ opacity: 0, y: 20 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: index * 0.03 }}
@@ -2584,15 +2728,14 @@ const DataKKPage = () => {
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                           {kk.no_hp ? (
                             <a
-                              href={`https://wa.me/${kk.no_hp.replace(
-                                /^0/,
-                                "62"
-                              )}`}
+                              href={`https://wa.me/${normalizePhoneToPlus62(
+                                kk.no_hp
+                              ).replace(/\D/g, "")}`}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="text-green-600 hover:underline font-medium"
                             >
-                              {kk.no_hp}
+                              {normalizePhoneToPlus62(kk.no_hp)}
                             </a>
                           ) : (
                             "-"
@@ -3078,6 +3221,14 @@ const DataKKPage = () => {
                   </label>
                   <p className="text-gray-900">
                     {selectedKK.nama_kepala_keluarga}
+                  </p>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Pendidikan Terakhir
+                  </label>
+                  <p className="text-gray-900">
+                    {selectedKK.pendidikan_terakhir || "-"}
                   </p>
                 </div>
                 <div className="md:col-span-2">

@@ -73,8 +73,56 @@ const iconMap = {
   Info,
 };
 
+const normalizePermKey = (key) =>
+  String(key || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ");
+
+const getRolePermissionValue = (roleMap, roleKey) => {
+  if (!roleMap || typeof roleMap !== "object") return undefined;
+
+  const normalizedTarget = normalizePermKey(roleKey);
+  if (Object.prototype.hasOwnProperty.call(roleMap, roleKey)) {
+    return roleMap[roleKey];
+  }
+
+  for (const [k, v] of Object.entries(roleMap)) {
+    if (normalizePermKey(k) === normalizedTarget) {
+      return v;
+    }
+  }
+
+  return undefined;
+};
+
+const findPermissionMapByMenuId = (permissionsObj, idMenu) => {
+  if (!permissionsObj || typeof permissionsObj !== "object") return null;
+
+  const rawKey = String(idMenu ?? "").trim();
+  if (permissionsObj[rawKey] && typeof permissionsObj[rawKey] === "object") {
+    return permissionsObj[rawKey];
+  }
+
+  const num = Number.parseFloat(rawKey);
+  if (Number.isFinite(num)) {
+    const fixed2 = num.toFixed(2);
+    if (permissionsObj[fixed2] && typeof permissionsObj[fixed2] === "object") {
+      return permissionsObj[fixed2];
+    }
+    const noZero = String(num);
+    if (permissionsObj[noZero] && typeof permissionsObj[noZero] === "object") {
+      return permissionsObj[noZero];
+    }
+  }
+
+  return null;
+};
+
 const Sidebar = () => {
-  const { state } = useAppState();
+  const appState = useAppState();
+  const state = appState?.state || appState;
   const { refreshModulesFromFirebase } = useAppContext();
   const navigate = useNavigate();
   const location = useLocation();
@@ -82,10 +130,11 @@ const Sidebar = () => {
   const [firestorePermissions, setFirestorePermissions] = useState(
     state?.permissions || {}
   );
+  const [permissionsReady, setPermissionsReady] = useState(false);
 
   const userLevel = useMemo(() => {
     const fromAuth = state?.auth?.userLevel;
-    const fromUser = state?.user?.level;
+    const fromUser = state?.user?.level || state?.user?.level_akun;
     let fromStorage = "";
 
     if (typeof window !== "undefined") {
@@ -93,7 +142,7 @@ const Sidebar = () => {
       if (!fromStorage) {
         try {
           const parsed = JSON.parse(localStorage.getItem("app_user") || "{}");
-          fromStorage = parsed?.level || "";
+          fromStorage = parsed?.level || parsed?.level_akun || "";
         } catch (_) {
           fromStorage = "";
         }
@@ -101,7 +150,7 @@ const Sidebar = () => {
     }
 
     return normalizeRoleKey(fromAuth || fromUser || fromStorage || "warga");
-  }, [state?.auth?.userLevel, state?.user?.level]);
+  }, [state?.auth?.userLevel, state?.user?.level, state?.user?.level_akun]);
 
   const { sidebarOpen = true } = state?.ui || {};
   const modules = state?.modul?.modules || [];
@@ -124,38 +173,53 @@ const Sidebar = () => {
   }, [refreshModulesFromFirebase]);
 
   useEffect(() => {
-    const unsub = onSnapshot(doc(db, "permissions", "default"), (snap) => {
-      if (snap.exists()) {
-        setFirestorePermissions(snap.data() || {});
+    let active = true;
+    const unsub = onSnapshot(
+      doc(db, "permissions", "default"),
+      (snap) => {
+        if (!active) return;
+        if (snap.exists()) {
+          setFirestorePermissions(snap.data() || {});
+        } else {
+          setFirestorePermissions({});
+        }
+        setPermissionsReady(true);
+      },
+      (err) => {
+        console.error("Error listening permissions/default:", err);
+        if (active) setPermissionsReady(true);
       }
-    });
+    );
 
-    return () => unsub();
+    return () => {
+      active = false;
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
-    if (state?.permissions && Object.keys(state.permissions).length > 0) {
+    if (
+      !permissionsReady &&
+      state?.permissions &&
+      Object.keys(state.permissions).length > 0
+    ) {
       setFirestorePermissions(state.permissions);
     }
-  }, [state?.permissions]);
+  }, [state?.permissions, permissionsReady]);
 
   const menuItems = useMemo(() => {
     if (!modules || modules.length === 0) return [];
 
-    const isFullAccess =
-      userLevel === "superadmin" || userLevel === "client" || userLevel === "ketua rt";
+    const isFullAccess = userLevel === "superadmin";
 
     const isChildAllowedByReportScope = (child, parent) => {
       const restrictedKeywords = RESTRICTED_REPORT_FILTERS[userLevel];
       if (!restrictedKeywords) return true;
 
+      const parentText =
+        `${parent?.nama_modul || ""} ${parent?.url || ""}`.toLowerCase();
       const isUnderPelaporan =
-        `${parent?.nama_modul || ""} ${parent?.url || ""}`
-          .toLowerCase()
-          .includes("pelaporan") ||
-        `${parent?.nama_modul || ""} ${parent?.url || ""}`
-          .toLowerCase()
-          .includes("laporan");
+        parentText.includes("pelaporan") || parentText.includes("laporan");
 
       if (!isUnderPelaporan) return true;
 
@@ -165,26 +229,37 @@ const Sidebar = () => {
 
     const hasMenuAccess = (idMenu) => {
       if (isFullAccess) return true;
-      const key = String(idMenu ?? "").trim();
-      const roleMap = firestorePermissions?.[key];
-      if (roleMap && typeof roleMap === "object") {
-        return Boolean(roleMap[userLevel]);
+
+      const roleMap = findPermissionMapByMenuId(firestorePermissions, idMenu);
+      const permVal = getRolePermissionValue(roleMap, userLevel);
+
+      if (typeof permVal === "boolean") {
+        return permVal;
       }
-      return Boolean(state?.auth?.userPermissions?.[key]);
+
+      const key = String(idMenu ?? "").trim();
+      if (
+        state?.auth?.userPermissions &&
+        typeof state.auth.userPermissions[key] === "boolean"
+      ) {
+        return state.auth.userPermissions[key];
+      }
+
+      return false;
     };
 
     const parentModules = modules
       .filter((m) => {
-        const hasNoParent =
-          !m.id_parent || m.id_parent === null || String(m.id_parent).trim() === "";
-        const isActive = m.status === "aktif";
+        const parentId = String(m.id_parent ?? "").trim();
+        const hasNoParent = !parentId || parentId === "-" || parentId === "null";
+        const isActive = String(m.status || "").toLowerCase() === "aktif";
         if (!hasNoParent || !isActive) return false;
         if (isFullAccess) return true;
 
         const allowedChildren = modules.filter(
           (child) =>
-            String(child.id_parent || "").trim() === String(m.id_menu).trim() &&
-            child.status === "aktif" &&
+            String(child.id_parent ?? "").trim() === String(m.id_menu ?? "").trim() &&
+            String(child.status || "").toLowerCase() === "aktif" &&
             hasMenuAccess(child.id_menu) &&
             isChildAllowedByReportScope(child, m)
         );
@@ -199,8 +274,8 @@ const Sidebar = () => {
       const children = modules
         .filter((m) => {
           const isChild =
-            String(m.id_parent || "").trim() === String(parent.id_menu).trim();
-          const isActive = m.status === "aktif";
+            String(m.id_parent ?? "").trim() === String(parent.id_menu ?? "").trim();
+          const isActive = String(m.status || "").toLowerCase() === "aktif";
           return (
             isChild &&
             isActive &&
@@ -226,9 +301,26 @@ const Sidebar = () => {
         children: children.length > 0 ? children : undefined,
       };
     });
-  }, [modules, firestorePermissions, state?.auth?.userPermissions, userLevel]);
+  }, [
+    modules,
+    firestorePermissions,
+    permissionsReady,
+    state?.auth?.userPermissions,
+    userLevel,
+  ]);
 
-  const [expandedMenus, setExpandedMenus] = React.useState(["1.00", "2.00"]);
+  const [expandedMenus, setExpandedMenus] = useState(["1.00", "2.00"]);
+
+  useEffect(() => {
+    const activeParent = menuItems.find((item) =>
+      item.children?.some((child) => child.path === location.pathname)
+    );
+    if (activeParent) {
+      setExpandedMenus((prev) =>
+        prev.includes(activeParent.id) ? prev : [...prev, activeParent.id]
+      );
+    }
+  }, [location.pathname, menuItems]);
 
   const toggleMenu = (menuId) => {
     setExpandedMenus((prev) =>

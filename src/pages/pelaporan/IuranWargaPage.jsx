@@ -60,6 +60,34 @@ const normalizeKategori = (rawKategori) => {
 const resolveWargaKategori = (warga) =>
   normalizeKategori(warga?.kategori || warga?.kategori_akun);
 
+const parseBulanBerlaku = (rate) => {
+  const raw = String(rate?.bulan_berlaku || "").trim();
+  if (raw.includes("-")) {
+    const [p1, p2] = raw.split("-").map((s) => Number.parseInt(s, 10));
+    if (Number.isFinite(p1) && Number.isFinite(p2)) {
+      if (p1 >= 1 && p1 <= 12 && p2 >= 1900) {
+        return { bulan: p1, tahun: p2 };
+      }
+      if (p1 >= 1900 && p2 >= 1 && p2 <= 12) {
+        return { bulan: p2, tahun: p1 };
+      }
+    }
+  }
+
+  const bulan = Number.parseInt(rate?.bulan, 10);
+  const tahun = Number.parseInt(rate?.tahun, 10);
+  if (
+    Number.isFinite(bulan) &&
+    Number.isFinite(tahun) &&
+    bulan >= 1 &&
+    bulan <= 12
+  ) {
+    return { bulan, tahun };
+  }
+
+  return null;
+};
+
 const IuranWargaPage = () => {
   const [wargaData, setWargaData] = useState([]);
   const [rewardData, setRewardData] = useState([]);
@@ -163,44 +191,36 @@ const IuranWargaPage = () => {
 
   const getNominalForMonth = (monthKey, year, kategori = DEFAULT_KATEGORI) => {
     const monthIndex = monthKeys.indexOf(monthKey) + 1;
-    const key = `${monthIndex}-${year}`;
-    const keyZeroPad = `${String(monthIndex).padStart(2, "0")}-${year}`;
-
-    const matchingRates = iurRates.filter((r) => {
-      const formatted = (r.bulan_berlaku || "").replace(/^(\d{1})-/, "$1-");
-      return (
-        formatted === key ||
-        formatted === keyZeroPad ||
-        (Number(r.bulan) === monthIndex && Number(r.tahun) === year)
-      );
-    });
-
-    let rate = pickRateForKategori(matchingRates, kategori);
-
-    if (!rate && iurRates.length > 0) {
-      const sortedRates = [...iurRates].sort((a, b) => {
-        const [mA, yA] = (a.bulan_berlaku || "1-2026").split("-").map(Number);
-        const [mB, yB] = (b.bulan_berlaku || "1-2026").split("-").map(Number);
-        return yA * 12 + mA - (yB * 12 + mB);
-      });
-
-      const validRates = sortedRates.filter((r) => {
-        const [m, y] = (r.bulan_berlaku || "1-2026").split("-").map(Number);
-        return y * 12 + m <= year * 12 + monthIndex;
-      });
-
-      if (validRates.length > 0) {
-        const maxYM = validRates[validRates.length - 1].bulan_berlaku;
-        const sameMonthPool = validRates.filter(
-          (r) => r.bulan_berlaku === maxYM
-        );
-        rate = pickRateForKategori(sameMonthPool, kategori);
-      } else {
-        rate = pickRateForKategori(sortedRates, kategori);
-      }
+    if (monthIndex <= 0 || !Array.isArray(iurRates) || iurRates.length === 0) {
+      return 0;
     }
 
-    return rate ? Number(rate.besaran_iuran) || 0 : 15000;
+    const ratesInYear = iurRates
+      .map((rate) => ({ rate, parsed: parseBulanBerlaku(rate) }))
+      .filter(
+        ({ parsed }) =>
+          parsed && parsed.tahun === year && parsed.bulan <= monthIndex
+      )
+      .sort((a, b) => {
+        if (b.parsed.bulan !== a.parsed.bulan) {
+          return b.parsed.bulan - a.parsed.bulan;
+        }
+        const timeA = Date.parse(a.rate.updatedAt || a.rate.createdAt || 0) || 0;
+        const timeB = Date.parse(b.rate.updatedAt || b.rate.createdAt || 0) || 0;
+        return timeB - timeA;
+      });
+
+    if (ratesInYear.length === 0) {
+      return 0;
+    }
+
+    const latestMonth = ratesInYear[0].parsed.bulan;
+    const latestMonthCandidates = ratesInYear
+      .filter((entry) => entry.parsed.bulan === latestMonth)
+      .map((entry) => entry.rate);
+
+    const selectedRate = pickRateForKategori(latestMonthCandidates, kategori);
+    return selectedRate ? Number(selectedRate.besaran_iuran) || 0 : 0;
   };
 
   function expandRange(startKey, endKey) {
@@ -336,7 +356,6 @@ const IuranWargaPage = () => {
     }
   };
 
-  // Bagian alamat: blok tidak ditampilkan
   const formatAlamat = (data) => {
     const alamat = String(data.alamat || "").trim();
     const noRumah = String(data.no_rumah || data.nomor_rumah || "").trim();
@@ -437,8 +456,9 @@ const IuranWargaPage = () => {
         const monthNumber = index + 1;
         const p = item.payments[monthKey];
         const nominalRate =
-          p.originalAmount ||
-          getNominalForMonth(monthKey, selectedYear, item.kategori);
+          typeof p.originalAmount === "number"
+            ? p.originalAmount
+            : getNominalForMonth(monthKey, selectedYear, item.kategori);
 
         const isFutureMonthInCurrentYear =
           selectedYear === currentRealYear && monthNumber >= currentRealMonth;
@@ -447,16 +467,16 @@ const IuranWargaPage = () => {
         if (p.isPembebasan || p.isPenghapusan) {
           totalPembebasan += nominalRate;
         } else if (p.isKeringanan) {
-          totalKeringanan += nominalRate - p.amount;
+          totalKeringanan += Math.max(0, nominalRate - (p.amount || 0));
           if (p.status === "lunas") {
-            totalDibayar += p.amount;
+            totalDibayar += p.amount || 0;
           } else if (isPastOrCurrentYear || !isFutureMonthInCurrentYear) {
-            totalTunggakan += p.amount > 0 ? p.amount : nominalRate;
+            totalTunggakan += (p.amount || 0) > 0 ? p.amount : nominalRate;
           }
         } else if (p.isReward) {
           // Reward
         } else if (p.status === "lunas") {
-          totalDibayar += p.amount;
+          totalDibayar += p.amount || 0;
         } else {
           if (isPastOrCurrentYear || !isFutureMonthInCurrentYear) {
             totalTunggakan += nominalRate;

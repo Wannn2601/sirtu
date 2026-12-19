@@ -8,7 +8,7 @@ import { useNavigate } from "react-router-dom";
 import {
   useAppState,
   useAppDispatch,
-  logout,
+  useAppContext,
   toggleSidebar,
 } from "../contexts/AppContext";
 
@@ -22,6 +22,7 @@ const Navbar = ({ isMobile = false }) => {
 
   const state = useAppState();
   const dispatch = useAppDispatch();
+  const { logout: contextLogout } = useAppContext();
   const navigate = useNavigate();
 
   const { user = null } = state?.auth || {};
@@ -91,13 +92,16 @@ const Navbar = ({ isMobile = false }) => {
       customClass: {
         popup: "max-h-screen overflow-y-auto",
       },
-    }).then((result) => {
+    }).then(async (result) => {
       if (result.isConfirmed) {
         // SIMPAN LINK DULU SEBELUM LOGOUT
         const websiteUrl = user?.website || "https://www.0508padangsari.or.id/";
 
-        // Baru logout setelah itu
-        dispatch(logout());
+        if (typeof contextLogout === "function") {
+          await contextLogout({ redirectToLogin: false });
+        } else {
+          dispatch({ type: "LOGOUT" });
+        }
 
         Swal.fire({
           icon: "success",
@@ -106,7 +110,6 @@ const Navbar = ({ isMobile = false }) => {
           timer: 1500,
           showConfirmButton: false,
           willClose: () => {
-            // Redirect ke website user
             window.location.href = websiteUrl;
           },
           customClass: {
@@ -118,6 +121,7 @@ const Navbar = ({ isMobile = false }) => {
   };
 
   const unreadNotifications = notifications.filter((n) => !n.read);
+  const displayName = user?.name || user?.nama || user?.nama_pemilik_akun || "Guest";
 
   return (
     <nav className="bg-white shadow-sm border-b border-gray-200 px-4 py-3">
@@ -166,7 +170,6 @@ const Navbar = ({ isMobile = false }) => {
                   exit={{ opacity: 0, scale: 0.9 }}
                   className="absolute right-0 mt-2 w-48 bg-white rounded-md shadow-lg py-1"
                 >
-                  {/* Notification items */}
                   {notifications.map((notification) => (
                     <div
                       key={notification.id}
@@ -191,7 +194,7 @@ const Navbar = ({ isMobile = false }) => {
               className="flex items-center space-x-2 p-2 rounded-lg hover:bg-gray-100 transition-colors duration-200"
             >
               <User className="w-5 h-5 text-gray-600" />
-              <span className="text-gray-600">{user?.name || "Guest"}</span>
+              <span className="text-gray-600">{displayName}</span>
               <ChevronDown className="w-4 h-4 text-gray-600" />
             </button>
             <AnimatePresence>
@@ -204,12 +207,18 @@ const Navbar = ({ isMobile = false }) => {
                 >
                   <button
                     onClick={handleLogout}
-                    className="w-full text-left px-4 py-2 hover:bg-gray-100 transition-colors duration-200"
+                    className="w-full text-left px-4 py-2 hover:bg-gray-100 transition-colors duration-200 flex items-center"
                   >
                     <LogOut className="w-4 h-4 mr-2 text-gray-600" />
                     Logout
                   </button>
-                  <button className="w-full text-left px-4 py-2 hover:bg-gray-100 transition-colors duration-200">
+                  <button
+                    onClick={() => {
+                      setShowProfileDropdown(false);
+                      navigate("/settings");
+                    }}
+                    className="w-full text-left px-4 py-2 hover:bg-gray-100 transition-colors duration-200 flex items-center"
+                  >
                     <Settings className="w-4 h-4 mr-2 text-gray-600" />
                     Settings
                   </button>

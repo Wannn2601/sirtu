@@ -33,6 +33,34 @@ const LEVEL_AKSES_OPTIONS = [
   "Warga",
 ]
 
+const PENDIDIKAN_TERAKHIR_OPTIONS = [
+  "S3",
+  "S2",
+  "S1",
+  "D IV",
+  "D III",
+  "SMA",
+  "SMP",
+  "SD",
+  "Tidak sekolah",
+]
+
+const normalizePhoneToPlus62 = (phone) => {
+  const raw = String(phone || "").trim()
+  if (!raw) return ""
+
+  const digits = raw.replace(/\D/g, "")
+  if (!digits) return raw.startsWith("+") ? "+" : ""
+
+  if (digits.startsWith("0")) {
+    return `+62${digits.slice(1)}`
+  }
+  if (digits.startsWith("62")) {
+    return `+${digits}`
+  }
+  return `+62${digits}`
+}
+
 const generateRandom8Chars = () => {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
   let result = ""
@@ -43,10 +71,10 @@ const generateRandom8Chars = () => {
 }
 
 const resolveUsernameFromPhoneOrRandom = (phone) => {
-  const cleanedPhone = String(phone || "").trim()
-  const digitsOnly = cleanedPhone.replace(/\D/g, "")
+  const normalizedPhone = normalizePhoneToPlus62(phone)
+  const digitsOnly = normalizedPhone.replace(/\D/g, "")
   if (digitsOnly.length >= 6) {
-    return cleanedPhone
+    return normalizedPhone
   }
   return generateRandom8Chars()
 }
@@ -143,6 +171,7 @@ const createInitialFormData = () => ({
   tempat_lahir: "",
   tanggal_lahir: "",
   agama: "Islam",
+  pendidikan_terakhir: "",
   pekerjaan: "",
   no_telepon: "+62",
   username: "",
@@ -373,7 +402,7 @@ const DataWargaPage = () => {
     isCreate = false,
   }) => {
     const namaClean = String(wargaRecord?.nama || "").trim()
-    const hpClean = String(wargaRecord?.no_telepon || "").trim()
+    const hpClean = normalizePhoneToPlus62(wargaRecord?.no_telepon)
     const username =
       existingWargaDoc?.username ||
       wargaRecord?.username ||
@@ -802,7 +831,9 @@ const DataWargaPage = () => {
       return
     }
 
-    if (!String(formData.no_telepon || "").startsWith("+62")) {
+    const normalizedPhone = normalizePhoneToPlus62(formData.no_telepon)
+
+    if (!normalizedPhone.startsWith("+62")) {
       Swal.fire({
         title: "Error",
         text: "Nomor telepon harus dimulai dengan +62",
@@ -838,11 +869,11 @@ const DataWargaPage = () => {
         ? formData.status_hubungan_keluarga || formData.hubungan_kk || ""
         : ""
 
-    const finalPassword =
-      trimmedPwd || editingWarga?.password || ""
+    const finalPassword = trimmedPwd || editingWarga?.password || ""
 
     const payload = {
       ...formData,
+      no_telepon: normalizedPhone,
       id_warga: resolvedIdWarga,
       level_akses: selectedLevel,
       password: finalPassword,
@@ -880,7 +911,7 @@ const DataWargaPage = () => {
         })
       } else {
         const generatedUsername = resolveUsernameFromPhoneOrRandom(
-          formData.no_telepon,
+          normalizedPhone,
         )
         const createdWargaPayload = {
           ...payload,
@@ -1009,6 +1040,7 @@ const DataWargaPage = () => {
     setFormData({
       ...createInitialFormData(),
       ...warga,
+      no_telepon: normalizePhoneToPlus62(warga.no_telepon) || "+62",
       id_kk: resolvedKKKey,
       nama_kepala_keluarga: resolvedNamaKK,
       alamat_tinggal:
@@ -1037,6 +1069,7 @@ const DataWargaPage = () => {
       ulang_password: "",
       jenis_kelamin: warga.jenis_kelamin || "Laki-laki",
       agama: warga.agama || "Islam",
+      pendidikan_terakhir: warga.pendidikan_terakhir || "",
       pekerjaan: warga.pekerjaan || "",
       kewarganegaraan: warga.kewarganegaraan || "WNI",
       status_perkawinan: warga.status_perkawinan || "Belum Kawin",
@@ -1129,6 +1162,7 @@ const DataWargaPage = () => {
 
     setSelectedWarga({
       ...warga,
+      no_telepon: normalizePhoneToPlus62(warga.no_telepon) || "-",
       nama_kepala_keluarga:
         warga.nama_kepala_keluarga ||
         matchedKK?.nama_kepala_keluarga ||
@@ -1160,6 +1194,7 @@ const DataWargaPage = () => {
             ? "Penduduk Tidak Tetap"
             : "-"),
       status_hubungan_keluarga: resolvedHubungan || "-",
+      pendidikan_terakhir: warga.pendidikan_terakhir || "-",
       pekerjaan: warga.pekerjaan || "-",
     })
     setShowDetailModal(true)
@@ -1197,6 +1232,7 @@ const DataWargaPage = () => {
                 <th rowspan="2">NIK</th>
                 <th rowspan="2">Tempat</th>
                 <th rowspan="2">Tanggal Lahir</th>
+                <th rowspan="2">Pendidikan Terakhir</th>
                 <th rowspan="2">No Telepon</th>
                 <th colspan="2">Tanggal</th>
                 <th rowspan="2">Status Keluarga</th>
@@ -1220,7 +1256,8 @@ const DataWargaPage = () => {
                   <td>${warga.nik || "-"}</td>
                   <td>${warga.tempat_lahir || "-"}</td>
                   <td>${warga.tanggal_lahir || "-"}</td>
-                  <td>${warga.no_telepon || "-"}</td>
+                  <td>${warga.pendidikan_terakhir || "-"}</td>
+                  <td>${normalizePhoneToPlus62(warga.no_telepon) || "-"}</td>
                   <td>${warga.tanggal_register || "-"}</td>
                   <td>${warga.tanggal_selesai_tinggal || "-"}</td>
                   <td>${getHubunganKeluargaValue(warga) || "-"}</td>
@@ -1250,7 +1287,8 @@ const DataWargaPage = () => {
       NIK: warga.nik || "-",
       "Tempat Lahir": warga.tempat_lahir || "-",
       "Tanggal Lahir": warga.tanggal_lahir || "-",
-      "No Telepon": warga.no_telepon || "-",
+      "Pendidikan Terakhir": warga.pendidikan_terakhir || "-",
+      "No Telepon": normalizePhoneToPlus62(warga.no_telepon) || "-",
       "Tanggal Terdaftar": warga.tanggal_register || "-",
       "Tanggal Selesai Tinggal": warga.tanggal_selesai_tinggal || "-",
       "Status Keluarga": getHubunganKeluargaValue(warga) || "-",
@@ -1552,7 +1590,7 @@ const DataWargaPage = () => {
                       {warga.tanggal_lahir || "-"}
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-900 border-r">
-                      {warga.no_telepon || "-"}
+                      {normalizePhoneToPlus62(warga.no_telepon) || "-"}
                     </td>
                     <td className="px-4 py-3 text-sm text-gray-900 border-r">
                       {warga.tanggal_register || "-"}
@@ -1968,6 +2006,31 @@ const DataWargaPage = () => {
                       </select>
                     </div>
                     <div>
+                      <label className="block text-sm">Pendidikan Terakhir *</label>
+                      <select
+                        name="pendidikan_terakhir"
+                        value={formData.pendidikan_terakhir}
+                        onChange={handleInputChange}
+                        required
+                        className="w-full border px-3 py-2 bg-white"
+                      >
+                        <option value="">Pilih Pendidikan Terakhir</option>
+                        {formData.pendidikan_terakhir &&
+                          !PENDIDIKAN_TERAKHIR_OPTIONS.includes(
+                            formData.pendidikan_terakhir,
+                          ) && (
+                            <option value={formData.pendidikan_terakhir}>
+                              {formData.pendidikan_terakhir}
+                            </option>
+                          )}
+                        {PENDIDIKAN_TERAKHIR_OPTIONS.map((edu) => (
+                          <option key={edu} value={edu}>
+                            {edu}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
                       <label className="block text-sm">Pekerjaan *</label>
                       <select
                         name="pekerjaan"
@@ -1999,7 +2062,14 @@ const DataWargaPage = () => {
                         name="no_telepon"
                         value={formData.no_telepon}
                         onChange={handleInputChange}
-                        placeholder="+62xxxxx"
+                        onBlur={(e) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            no_telepon:
+                              normalizePhoneToPlus62(e.target.value) || "+62",
+                          }))
+                        }
+                        placeholder="Contoh: 081234567890 (+62)"
                         required
                         className="w-full border px-3 py-2"
                       />
@@ -2391,12 +2461,16 @@ const DataWargaPage = () => {
                         <strong>Agama:</strong> {selectedWarga.agama || "-"}
                       </p>
                       <p>
+                        <strong>Pendidikan Terakhir:</strong>{" "}
+                        {selectedWarga.pendidikan_terakhir || "-"}
+                      </p>
+                      <p>
                         <strong>Pekerjaan:</strong>{" "}
                         {selectedWarga.pekerjaan || "-"}
                       </p>
                       <p>
                         <strong>No Telepon:</strong>{" "}
-                        {selectedWarga.no_telepon || "-"}
+                        {normalizePhoneToPlus62(selectedWarga.no_telepon) || "-"}
                       </p>
                       <p>
                         <strong>Level Akses:</strong>{" "}

@@ -41,6 +41,8 @@ import PemakaianPage from "../pages/asset/PemakaianPage";
 import StockOpnamePage from "../pages/pelaporan/StockOpnamePage";
 import KirimBerita from "../pages/eoffice/kirimBerita";
 import SetAutoReminderPage from "../pages/bendahara/SetAutoReminderPage";
+import LaporanTahunanPage from "../pages/eoffice/LaporanTahunanPage";
+import TambahDataWargaPage from "../pages/layanan-warga/TambahDataWargaPage";
 
 const MainContent = () => {
   const location = useLocation();
@@ -188,10 +190,10 @@ const MainContent = () => {
             path="/eoffice-pak-rt/monitoring-rt-ku"
             element={<UnderDevelopmentPage pageName="Monitoring RT-Ku" />}
           />
-          <Route
+          {/* <Route
             path="/eoffice-pak-rt/laporan-tahunan"
             element={<UnderDevelopmentPage pageName="Laporan Tahunan" />}
-          />
+          /> */}
           <Route
             path="/eoffice-pak-rt/set-pengurus-rt-pkk"
             element={<UnderDevelopmentPage pageName="Set Pengurus RT & PKK" />}
@@ -214,6 +216,10 @@ const MainContent = () => {
             element={<LayananSuratEofficePage />}
           />
           <Route
+            path="/eoffice-pak-rt/layanan-tambah"
+            element={<TambahDataWargaPage />}
+          />
+          <Route
             path="/eoffice-pak-rt/monitoring-rt"
             element={<MonitoringKetuaRTPage />}
           />
@@ -224,6 +230,10 @@ const MainContent = () => {
           <Route
             path="/eoffice-pak-rt/kirim-berita"
             element={<KirimBerita />} 
+          />
+          <Route
+            path="/eoffice-pak-rt/laporan-tahunan"
+            element={<LaporanTahunanPage />} 
           />
 
           {/* Bendahara routes */}

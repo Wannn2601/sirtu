@@ -6,6 +6,14 @@ import { Search, Plus, Edit, Trash2 } from "lucide-react";
 import Swal from "sweetalert2";
 import { firestoreService } from "../../services/firebase";
 
+const STATUS_PERUNTUKAN_OPTIONS = [
+  "Tempat Tinggal",
+  "Kos",
+  "Kantor",
+  "Tempat Usaha",
+  "Disewakan/Kontrak",
+];
+
 const DataHunianPage = () => {
   const { state } = useAppContext();
   const dataHunian = state.dataHunian.data;
@@ -24,7 +32,6 @@ const DataHunianPage = () => {
     status_peruntukan: "Tempat Tinggal",
   });
 
-  // filteredData menggunakan useMemo untuk performa
   // filteredData menggunakan useMemo untuk performa + sorting
   const filteredData = useMemo(() => {
     const q = (searchTerm || "").trim().toLowerCase();
@@ -50,7 +57,6 @@ const DataHunianPage = () => {
       const compareBlok = blokA.localeCompare(blokB, "id");
       if (compareBlok !== 0) return compareBlok;
 
-      // Jika blok sama, urutkan No Rumah sebagai angka
       return (a.nomor_rumah || "")
         .toString()
         .localeCompare((b.nomor_rumah || "").toString(), "id", {
@@ -73,40 +79,27 @@ const DataHunianPage = () => {
       status_peruntukan: "Tempat Tinggal",
     });
     setShowModal(true);
-
-    if (!formData.penghuni.startsWith("+62")) {
-      Swal.fire({
-        title: "Error",
-        text: "Nomor telepon harus dimulai dengan +62",
-        icon: "error",
-        customClass: { popup: "max-h-screen overflow-y-auto" },
-      });
-      return;
-    }
   };
 
   const handleEdit = (item) => {
     setEditingItem(item);
+    const rawPhone = (item.penghuni || "").trim();
+    const formattedPhone = rawPhone
+      ? rawPhone.startsWith("+62")
+        ? rawPhone
+        : `+62${rawPhone.replace(/^0+/, "")}`
+      : "+62";
+
     setFormData({
       blok: item.blok || "",
       nomor_rumah: item.nomor_rumah || "",
       alamat: item.alamat || "",
       status_hunian: item.status_hunian || "",
       pemilik: item.pemilik || "",
-      penghuni: item.penghuni || "",
+      penghuni: formattedPhone,
       status_peruntukan: item.status_peruntukan || "Tempat Tinggal",
     });
     setShowModal(true);
-
-    if (!formData.penghuni.startsWith("+62")) {
-      Swal.fire({
-        title: "Error",
-        text: "Nomor telepon harus dimulai dengan +62",
-        icon: "error",
-        customClass: { popup: "max-h-screen overflow-y-auto" },
-      });
-      return;
-    }
   };
 
   const handleDelete = async (item) => {
@@ -124,7 +117,6 @@ const DataHunianPage = () => {
     try {
       setLoading(true);
       await firestoreService.delete("hunian", item.id);
-      // tidak perlu dispatch SET_DATA_HUNIAN — AppContext onSnapshot akan update state
       await Swal.fire({
         icon: "success",
         title: "Berhasil",
@@ -144,7 +136,6 @@ const DataHunianPage = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
-    // validasi
     if (
       !formData.blok ||
       !formData.nomor_rumah ||
@@ -157,6 +148,16 @@ const DataHunianPage = () => {
       return;
     }
 
+    if (!formData.penghuni.startsWith("+62")) {
+      await Swal.fire({
+        title: "Error",
+        text: "Nomor telepon harus dimulai dengan +62",
+        icon: "error",
+        customClass: { popup: "max-h-screen overflow-y-auto" },
+      });
+      return;
+    }
+
     const actionText = editingItem ? "memperbarui" : "menambahkan";
     const result = await Swal.fire({
       title: `Konfirmasi ${editingItem ? "Update" : "Tambah"}`,
@@ -166,50 +167,33 @@ const DataHunianPage = () => {
       confirmButtonText: "Ya, Simpan!",
       cancelButtonText: "Batal",
     });
-    if (!formData.penghuni.startsWith("+62")) {
-      Swal.fire({
-        title: "Error",
-        text: "Nomor telepon harus dimulai dengan +62",
-        icon: "error",
-        customClass: { popup: "max-h-screen overflow-y-auto" },
-      });
-      return;
-    }
 
     if (!result.isConfirmed) return;
 
     try {
       setLoading(true);
       if (editingItem && editingItem.id) {
-        // update di Firestore
         await firestoreService.update("hunian", editingItem.id, {
           ...formData,
           updated_at: new Date().toISOString(),
         });
-        // AppContext onSnapshot akan men-refresh data
         await Swal.fire({
           icon: "success",
           title: "Berhasil",
-          text: editingItem
-            ? "Data berhasil diperbarui."
-            : "Data berhasil ditambahkan.",
+          text: "Data berhasil diperbarui.",
           showConfirmButton: false,
           timer: 3000,
           timerProgressBar: true,
         });
       } else {
-        // tambah ke Firestore
-        const newId = await firestoreService.add("hunian", {
+        await firestoreService.add("hunian", {
           ...formData,
           created_at: new Date().toISOString(),
         });
-        // AppContext onSnapshot akan menambahkan data. (newId dikembalikan oleh service)
         await Swal.fire({
           icon: "success",
           title: "Berhasil",
-          text: editingItem
-            ? "Data berhasil diperbarui."
-            : "Data berhasil ditambahkan.",
+          text: "Data berhasil ditambahkan.",
           showConfirmButton: false,
           timer: 3000,
           timerProgressBar: true,
@@ -286,7 +270,7 @@ const DataHunianPage = () => {
                   Pemilik/Penanggungjawab/Pengelola
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Nomor Telephone/Hp/Whatsapp{" "}
+                  Nomor Telephone/Hp/Whatsapp
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Status Peruntukan
@@ -486,24 +470,13 @@ const DataHunianPage = () => {
                   required
                   disabled={loading}
                 >
-                  <option value="Tempat Tinggal">Tempat Tinggal</option>
-                  <option value="Kos">Kos</option>
-                  <option value="Kantor">Kantor</option>
-                  <option value="Tempat Usaha">Tempat Usaha</option>
+                  {STATUS_PERUNTUKAN_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
                 </select>
               </div>
-
-              {/* <div className="mb-6">
-                <label className="block text-sm font-medium text-gray-700 mb-2">Jumlah Penghuni</label>
-                <input
-                  type="number"
-                  min="0"
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                  value={formData.jumlah_penghuni}
-                  onChange={(e) => setFormData({ ...formData, jumlah_penghuni: Number.parseInt(e.target.value) || 0 })}
-                  disabled={loading}
-                />
-              </div> */}
 
               <div className="flex gap-3">
                 <button

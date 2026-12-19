@@ -5,7 +5,15 @@ import { motion } from "framer-motion";
 import { Building2, Eye, EyeOff, LogIn, Shield, User } from "lucide-react";
 import Swal from "sweetalert2";
 import { useAppDispatch, useAppContext } from "../contexts/AppContext";
-import { collection, doc, getDoc, getDocs, updateDoc } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  updateDoc,
+  setDoc,
+  serverTimestamp,
+} from "firebase/firestore";
 import { db } from "../services/firebase";
 import { normalizeRoleKey } from "../utils/accessControl";
 
@@ -30,12 +38,25 @@ const generateRandomAlphanumericToken = (length = 6) => {
   return result;
 };
 
+const createLoginSessionId = () => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+};
+
 const normalizePhoneNumber = (rawPhone) => {
   let cleaned = String(rawPhone || "").replace(/[^0-9]/g, "");
   if (cleaned.startsWith("0")) {
     cleaned = `62${cleaned.slice(1)}`;
   }
   return cleaned;
+};
+
+const formatHMS = (ms = Date.now()) => {
+  const d = new Date(Number(ms));
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 };
 
 const getPhoneVariants = (rawPhone) => {
@@ -110,21 +131,11 @@ const isRecordActiveResident = (record) => {
 
 const validateStrongPassword = (pwd) => {
   const value = String(pwd || "");
-  if (!value) {
-    return "Password wajib diisi.";
-  }
-  if (!/[A-Z]/.test(value)) {
-    return "Password harus mengandung huruf besar.";
-  }
-  if (!/[a-z]/.test(value)) {
-    return "Password harus mengandung huruf kecil.";
-  }
-  if (!/[0-9]/.test(value)) {
-    return "Password harus mengandung angka.";
-  }
-  if (!/[^A-Za-z0-9\s]/.test(value)) {
-    return "Password harus mengandung tanda baca.";
-  }
+  if (!value) return "Password wajib diisi.";
+  if (!/[A-Z]/.test(value)) return "Password harus mengandung huruf besar.";
+  if (!/[a-z]/.test(value)) return "Password harus mengandung huruf kecil.";
+  if (!/[0-9]/.test(value)) return "Password harus mengandung angka.";
+  if (!/[^A-Za-z0-9\s]/.test(value)) return "Password harus mengandung tanda baca.";
   return "";
 };
 
@@ -135,9 +146,7 @@ const sendTokenViaFonnte = async (targetPhone, token) => {
     process.env.REACT_APP_FONNTE_TOKEN ||
     "";
 
-  if (!fonnteToken) {
-    throw new Error("Token API Fonnte belum dikonfigurasi.");
-  }
+  if (!fonnteToken) throw new Error("Token API Fonnte belum dikonfigurasi.");
 
   const formBody = new URLSearchParams();
   formBody.append("target", targetPhone);
@@ -157,22 +166,15 @@ const sendTokenViaFonnte = async (targetPhone, token) => {
   });
 
   const data = await response.json().catch(() => ({}));
-
   if (!response.ok || data?.status === false) {
-    throw new Error(
-      data?.reason || data?.message || "Gagal mengirim WA via Fonnte."
-    );
+    throw new Error(data?.reason || data?.message || "Gagal mengirim WA via Fonnte.");
   }
-
   return data;
 };
 
 const checkClientSubscriptionActive = async (userRecord, stateAuth) => {
   const clientId = String(
-    userRecord?.id_client ||
-      userRecord?.idClient ||
-      stateAuth?.idClient ||
-      ""
+    userRecord?.id_client || userRecord?.idClient || stateAuth?.idClient || ""
   ).trim();
 
   const todayStart = new Date();
@@ -202,9 +204,7 @@ const checkClientSubscriptionActive = async (userRecord, stateAuth) => {
             String(data.id_client || data.id || "").trim() === clientId
           );
         });
-        if (found) {
-          clientDocData = found.data();
-        }
+        if (found) clientDocData = found.data();
       }
     } catch (err) {
       console.error("Gagal memeriksa status klient:", err);
@@ -213,21 +213,20 @@ const checkClientSubscriptionActive = async (userRecord, stateAuth) => {
 
   const targetObj = clientDocData || userRecord || {};
   const rawStatus = String(
-    targetObj.status_client ||
-      targetObj.status_langganan ||
-      targetObj.status ||
-      ""
+    targetObj.status_client || targetObj.status_langganan || targetObj.status || ""
   )
     .trim()
     .toLowerCase();
 
   if (
-    rawStatus === "tidak aktif" ||
-    rawStatus === "nonaktif" ||
-    rawStatus === "inactive" ||
-    rawStatus === "expired" ||
-    rawStatus === "kadaluarsa" ||
-    rawStatus === "suspended"
+    [
+      "tidak aktif",
+      "nonaktif",
+      "inactive",
+      "expired",
+      "kadaluarsa",
+      "suspended",
+    ].includes(rawStatus)
   ) {
     return false;
   }
@@ -241,18 +240,14 @@ const checkClientSubscriptionActive = async (userRecord, stateAuth) => {
   const endDate = parseDateValue(endDateRaw);
   if (endDate) {
     endDate.setHours(23, 59, 59, 999);
-    if (Date.now() > endDate.getTime()) {
-      return false;
-    }
+    if (Date.now() > endDate.getTime()) return false;
   }
 
   const startDateRaw = targetObj.date_awalpakai || userRecord?.date_awalpakai;
   const startDate = parseDateValue(startDateRaw);
   if (startDate) {
     startDate.setHours(0, 0, 0, 0);
-    if (startDate.getTime() > todayStart.getTime() + 86400000 * 3650) {
-      return false;
-    }
+    if (startDate.getTime() > todayStart.getTime() + 86400000 * 3650) return false;
   }
 
   return true;
@@ -260,24 +255,29 @@ const checkClientSubscriptionActive = async (userRecord, stateAuth) => {
 
 const LoginPage = () => {
   const [loginAs, setLoginAs] = useState("user"); // "user" | "client"
-  const [formData, setFormData] = useState({
-    identifier: "",
-    password: "",
-  });
+  const [formData, setFormData] = useState({ identifier: "", password: "" });
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const dispatch = useAppDispatch();
   const contextValue = useAppContext();
-  const { state, loginWithFirebase, logout } = contextValue;
+  const {
+    state,
+    loginWithFirebase,
+    updateWaktuInteraksi,
+    logout,
+    INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000,
+  } = contextValue;
 
   const clearUnverifiedSession = () => {
     if (typeof logout === "function") {
-      logout();
+      logout({ skipFirestoreUpdate: true });
     } else {
       dispatch({ type: "LOGOUT" });
       dispatch({ type: "SET_USER", payload: null });
     }
+    localStorage.removeItem("sirtu_session");
+    localStorage.removeItem("user");
     localStorage.removeItem("app_user");
     localStorage.removeItem("app_user_level");
     localStorage.removeItem("app_user_permissions");
@@ -285,24 +285,155 @@ const LoginPage = () => {
   };
 
   const handleInputChange = (e) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value,
-    });
+    setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
   const handleLoginModeChange = (mode) => {
     setLoginAs(mode);
-    setFormData((prev) => ({
-      ...prev,
-      identifier: "",
-    }));
+    setFormData((prev) => ({ ...prev, identifier: "" }));
+  };
+
+  const resolveLoginDocId = async (userData, mode = "user") => {
+    const candidates = await getDocs(collection(db, "users"));
+    const docs = candidates.docs.map((d) => ({ id: d.id, data: d.data() || {} }));
+
+    if (userData?.docId) {
+      const exact = docs.find((d) => d.id === String(userData.docId));
+      if (exact) return exact.id;
+    }
+
+    const targetUser = String(userData?.username || "").trim().toLowerCase();
+    const targetPhoneVariants = getPhoneVariants(
+      userData?.hp || userData?.no_hp || userData?.no_telepon || userData?.username
+    );
+    const targetClientId = String(
+      userData?.id_client || userData?.idClient || ""
+    ).trim();
+
+    if (mode === "client" && targetClientId) {
+      const clientDoc = docs.find(
+        (d) => String(d.data.id_client || d.data.idClient || "").trim() === targetClientId
+      );
+      if (clientDoc) return clientDoc.id;
+    }
+
+    const matched = docs.filter((d) => {
+      const u = String(d.data.username || "").trim().toLowerCase();
+      if (targetUser && u === targetUser) return true;
+      const dVars = getPhoneVariants(
+        d.data.hp || d.data.no_hp || d.data.no_telepon || d.data.username
+      );
+      for (const v of targetPhoneVariants) {
+        if (dVars.has(v)) return true;
+      }
+      return false;
+    });
+
+    if (matched.length > 0) {
+      const preferred =
+        matched.find((d) => d.id !== String(d.data.id ?? "")) || matched[0];
+      return preferred.id;
+    }
+
+    return userData?.id !== undefined && userData?.id !== null
+      ? String(userData.id)
+      : null;
+  };
+
+  const pushLoginSessionToFirebase = async (userData, mode = "user") => {
+    if (!userData) return null;
+
+    const sessionId = userData.sessionId || createLoginSessionId();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const nowHms = formatHMS(nowMs);
+    const docId = await resolveLoginDocId(userData, mode);
+
+    const { password: _pwd, ...safeUser } = userData;
+    const enrichedUser = {
+      ...safeUser,
+      docId: docId ? String(docId) : null,
+      sessionId,
+      sessionActive: true,
+      login_mode: mode,
+      waktu_interaksi: nowHms,
+      waktu_interaksi_hms: nowHms,
+      waktu_interaksi_iso: nowIso,
+      waktu_interaksi_ts: nowMs,
+    };
+
+    const sessionRecord = {
+      user: enrichedUser,
+      userLevel: enrichedUser.level_akun || enrichedUser.level || "warga",
+      sessionId,
+      loginAt: nowMs,
+      waktu_interaksi: nowHms,
+      waktu_interaksi_hms: nowHms,
+      waktu_interaksi_iso: nowIso,
+      waktu_interaksi_ts: nowMs,
+      lastActivityAt: nowMs,
+      timestamp: nowMs,
+      expiresAt: nowMs + INACTIVITY_TIMEOUT_MS,
+    };
+
+    localStorage.setItem("sirtu_session", JSON.stringify(sessionRecord));
+    localStorage.setItem("user", JSON.stringify(enrichedUser));
+
+    if (docId) {
+      try {
+        await setDoc(
+          doc(db, "users", String(docId)),
+          {
+            sessionActive: true,
+            sessionId,
+            loginModeActive: mode,
+            lastLoginAt: serverTimestamp(),
+            lastLoginAtIso: nowIso,
+            waktu_interaksi: nowHms,
+            waktu_interaksi_hms: nowHms,
+            waktu_interaksi_iso: nowIso,
+            waktu_interaksi_ts: nowMs,
+            lastLogoutAt: null,
+            lastLogoutAtIso: null,
+            lastDevice:
+              typeof navigator !== "undefined" ? navigator.userAgent : "",
+          },
+          { merge: true }
+        );
+      } catch (err) {
+        console.error(
+          "Gagal sync sesi ke Firestore saat login:",
+          err?.code,
+          err?.message,
+          { docId }
+        );
+      }
+    }
+
+    if (typeof updateWaktuInteraksi === "function") {
+      try {
+        await updateWaktuInteraksi({
+          force: true,
+          userOverride: enrichedUser,
+          sessionIdOverride: sessionId,
+        });
+      } catch (err) {
+        console.error("Gagal updateWaktuInteraksi saat login:", err);
+      }
+    }
+
+    return { docId: docId ? String(docId) : null, sessionId };
   };
 
   const loadRolePermissionsFromFirebase = async (rawLevel) => {
     const roleKey = normalizeRoleKey(rawLevel);
-    const permSnap = await getDoc(doc(db, "permissions", "default"));
-    const allPermissions = permSnap.exists() ? permSnap.data() || {} : {};
+    let allPermissions = {};
+    try {
+      const permSnap = await getDoc(doc(db, "permissions", "default"));
+      allPermissions = permSnap.exists() ? permSnap.data() || {} : {};
+    } catch (err) {
+      console.warn("Gagal memuat permissions/default:", err);
+    }
 
     dispatch({ type: "UPDATE_PERMISSIONS", payload: allPermissions });
 
@@ -330,90 +461,45 @@ const LoginPage = () => {
       getDocs(collection(db, "users")),
     ]);
 
-    const wargaMatches = wargaSnap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .filter((w) => {
-        const wVariants = getPhoneVariants(w.no_telepon || w.no_hp || w.hp);
-        for (const v of variants) {
-          if (wVariants.has(v)) return true;
-        }
-        return false;
-      });
+    const matchList = (snap, fields) =>
+      snap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((item) => {
+          const itemVars = getPhoneVariants(fields.map((f) => item[f]).find(Boolean));
+          for (const v of variants) {
+            if (itemVars.has(v)) return true;
+          }
+          return false;
+        })
+        .find((item) => isRecordActiveResident(item));
 
-    const activeWarga = wargaMatches.find((w) => isRecordActiveResident(w));
+    const activeWarga = matchList(wargaSnap, ["no_telepon", "no_hp", "hp"]);
     if (activeWarga) {
-      return {
-        isActiveResident: true,
-        phone: normalizePhoneNumber(rawPhone),
-        wargaDoc: activeWarga,
-      };
+      return { isActiveResident: true, phone: normalizePhoneNumber(rawPhone), wargaDoc: activeWarga };
     }
-
-    const kkMatches = kkSnap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .filter((k) => {
-        const kVariants = getPhoneVariants(k.no_hp || k.no_telepon || k.hp);
-        for (const v of variants) {
-          if (kVariants.has(v)) return true;
-        }
-        return false;
-      });
-
-    const activeKK = kkMatches.find((k) => isRecordActiveResident(k));
+    const activeKK = matchList(kkSnap, ["no_hp", "no_telepon", "hp"]);
     if (activeKK) {
-      return {
-        isActiveResident: true,
-        phone: normalizePhoneNumber(rawPhone),
-        kkDoc: activeKK,
-      };
+      return { isActiveResident: true, phone: normalizePhoneNumber(rawPhone), kkDoc: activeKK };
     }
-
-    const userMatches = usersSnap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
-      .filter((u) => {
-        const uVariants = getPhoneVariants(
-          u.hp || u.no_hp || u.no_telepon || u.username
-        );
-        for (const v of variants) {
-          if (uVariants.has(v)) return true;
-        }
-        return false;
-      });
-
-    const activeUser = userMatches.find((u) => isRecordActiveResident(u));
+    const activeUser = matchList(usersSnap, ["hp", "no_hp", "no_telepon", "username"]);
     if (activeUser) {
-      return {
-        isActiveResident: true,
-        phone: normalizePhoneNumber(rawPhone),
-        userDoc: activeUser,
-      };
+      return { isActiveResident: true, phone: normalizePhoneNumber(rawPhone), userDoc: activeUser };
     }
-
-    return {
-      isActiveResident: false,
-      phone: normalizePhoneNumber(rawPhone),
-    };
+    return { isActiveResident: false, phone: normalizePhoneNumber(rawPhone) };
   };
 
   const checkUserPhoneVerifiedInFirebase = async (identifier, loggedInUser) => {
-    if (isSuperAdminRecord(loggedInUser)) {
-      return true;
-    }
-
+    if (isSuperAdminRecord(loggedInUser)) return true;
     if (
       loggedInUser?.no_hp_terverifikasi === false ||
       loggedInUser?.terverifikasi === false
     ) {
       return false;
     }
-
-    if (isPhoneVerifiedRecord(loggedInUser)) {
-      return true;
-    }
+    if (isPhoneVerifiedRecord(loggedInUser)) return true;
 
     const variants = getPhoneVariants(identifier);
     const usersSnap = await getDocs(collection(db, "users"));
-
     const matchedUsers = usersSnap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
       .filter((u) => {
@@ -440,10 +526,7 @@ const LoginPage = () => {
         return false;
       });
 
-    if (matchedUsers.length === 0) {
-      return false;
-    }
-
+    if (matchedUsers.length === 0) return false;
     return matchedUsers.some((u) => isPhoneVerifiedRecord(u));
   };
 
@@ -458,74 +541,55 @@ const LoginPage = () => {
       getDocs(collection(db, "kkData")),
     ]);
 
-    const matchedUsers = usersSnap.docs.filter((d) => {
-      const data = d.data() || {};
+    for (const userDocSnap of usersSnap.docs) {
+      const data = userDocSnap.data() || {};
       const uVariants = getPhoneVariants(
         data.hp || data.no_hp || data.no_telepon || data.username
       );
-      for (const v of variants) {
-        if (uVariants.has(v)) return true;
+      if ([...variants].some((v) => uVariants.has(v))) {
+        await updateDoc(doc(db, "users", userDocSnap.id), {
+          password: newPassword,
+          hp: data.hp || `0${normalizedPhone.slice(2)}`,
+          no_hp_terverifikasi: true,
+          terverifikasi: true,
+          status_verifikasi: "terverifikasi",
+          verifiedAt: now,
+          updatedAt: now,
+        });
       }
-      return false;
-    });
-
-    for (const userDocSnap of matchedUsers) {
-      const existingData = userDocSnap.data() || {};
-      await updateDoc(doc(db, "users", userDocSnap.id), {
-        password: newPassword,
-        hp: existingData.hp || `0${normalizedPhone.slice(2)}`,
-        no_hp_terverifikasi: true,
-        terverifikasi: true,
-        status_verifikasi: "terverifikasi",
-        verifiedAt: now,
-        updatedAt: now,
-      });
     }
 
-    const matchedWarga = wargaSnap.docs.filter((d) => {
-      const data = d.data() || {};
+    for (const wargaDocSnap of wargaSnap.docs) {
+      const data = wargaDocSnap.data() || {};
       const wVariants = getPhoneVariants(data.no_telepon || data.no_hp || data.hp);
-      for (const v of variants) {
-        if (wVariants.has(v)) return true;
+      if ([...variants].some((v) => wVariants.has(v))) {
+        await updateDoc(doc(db, "wargaData", wargaDocSnap.id), {
+          password: newPassword,
+          no_hp_terverifikasi: true,
+          terverifikasi: true,
+          verifiedAt: now,
+          updatedAt: now,
+        });
       }
-      return false;
-    });
-
-    for (const wargaDocSnap of matchedWarga) {
-      await updateDoc(doc(db, "wargaData", wargaDocSnap.id), {
-        password: newPassword,
-        no_hp_terverifikasi: true,
-        terverifikasi: true,
-        verifiedAt: now,
-        updatedAt: now,
-      });
     }
 
-    const matchedKK = kkSnap.docs.filter((d) => {
-      const data = d.data() || {};
+    for (const kkDocSnap of kkSnap.docs) {
+      const data = kkDocSnap.data() || {};
       const kVariants = getPhoneVariants(data.no_hp || data.no_telepon || data.hp);
-      for (const v of variants) {
-        if (kVariants.has(v)) return true;
+      if ([...variants].some((v) => kVariants.has(v))) {
+        await updateDoc(doc(db, "kkData", kkDocSnap.id), {
+          password: newPassword,
+          no_hp_terverifikasi: true,
+          terverifikasi: true,
+          verifiedAt: now,
+          updatedAt: now,
+        });
       }
-      return false;
-    });
-
-    for (const kkDocSnap of matchedKK) {
-      await updateDoc(doc(db, "kkData", kkDocSnap.id), {
-        password: newPassword,
-        no_hp_terverifikasi: true,
-        terverifikasi: true,
-        verifiedAt: now,
-        updatedAt: now,
-      });
     }
 
     localStorage.setItem(
       "sirtu_verified_phone",
-      JSON.stringify({
-        phone: normalizedPhone,
-        verifiedAt: now.toISOString(),
-      })
+      JSON.stringify({ phone: normalizedPhone, verifiedAt: now.toISOString() })
     );
   };
 
@@ -539,19 +603,9 @@ const LoginPage = () => {
             <b>Catatan:</b> Password harus mengandung huruf besar, huruf kecil, angka dan tanda baca.
           </div>
           <label style="display:block;font-weight:600;margin-bottom:4px">Password</label>
-          <input
-            id="swal-new-password"
-            type="password"
-            placeholder="Masukkan password"
-            style="width:100%;padding:9px 12px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:10px;font-size:14px"
-          />
+          <input id="swal-new-password" type="password" placeholder="Masukkan password" style="width:100%;padding:9px 12px;border:1px solid #d1d5db;border-radius:8px;margin-bottom:10px;font-size:14px" />
           <label style="display:block;font-weight:600;margin-bottom:4px">Ulangi Password</label>
-          <input
-            id="swal-repeat-password"
-            type="password"
-            placeholder="Ulangi password"
-            style="width:100%;padding:9px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:14px"
-          />
+          <input id="swal-repeat-password" type="password" placeholder="Ulangi password" style="width:100%;padding:9px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:14px" />
         </div>
       `,
       confirmButtonText: "Simpan Password",
@@ -559,38 +613,24 @@ const LoginPage = () => {
       showCancelButton: true,
       allowOutsideClick: false,
       preConfirm: () => {
-        const pwdVal =
-          document.getElementById("swal-new-password")?.value || "";
-        const repeatPwdVal =
-          document.getElementById("swal-repeat-password")?.value || "";
-
+        const pwdVal = document.getElementById("swal-new-password")?.value || "";
+        const repeatPwdVal = document.getElementById("swal-repeat-password")?.value || "";
         const ruleError = validateStrongPassword(pwdVal);
         if (ruleError) {
-          Swal.showValidationMessage(
-            `${ruleError} Password harus mengandung huruf besar, huruf kecil, angka dan tanda baca.`
-          );
+          Swal.showValidationMessage(`${ruleError} Password harus mengandung huruf besar, huruf kecil, angka dan tanda baca.`);
           return false;
         }
-
         if (pwdVal !== repeatPwdVal) {
           Swal.showValidationMessage("Password yang anda masukkan tidak sama.");
           return false;
         }
-
         return pwdVal;
       },
     });
 
     if (!pwdResult.isConfirmed || !pwdResult.value) return;
 
-    Swal.fire({
-      title: "Menyimpan & Memverifikasi...",
-      allowOutsideClick: false,
-      didOpen: () => {
-        Swal.showLoading();
-      },
-    });
-
+    Swal.fire({ title: "Menyimpan & Memverifikasi...", allowOutsideClick: false, didOpen: () => Swal.showLoading() });
     await saveVerifiedPasswordForPhone(phoneNumber, pwdResult.value);
 
     await Swal.fire({
@@ -602,32 +642,19 @@ const LoginPage = () => {
 
     setLoginAs("user");
     setFormData({
-      identifier: phoneNumber.startsWith("62")
-        ? `0${phoneNumber.slice(2)}`
-        : phoneNumber,
+      identifier: phoneNumber.startsWith("62") ? `0${phoneNumber.slice(2)}` : phoneNumber,
       password: "",
     });
   };
 
-  const openTokenVerificationPopup = async (
-    phoneNumber,
-    generatedToken,
-    expiresAt
-  ) => {
+  const openTokenVerificationPopup = async (phoneNumber, generatedToken, expiresAt) => {
     const verifyResult = await Swal.fire({
       title: "Verifikasi Token WA",
       html: `
         <div style="text-align:left;font-size:14px;line-height:1.5">
           <p style="margin-bottom:8px">Token 6 digit telah dikirim ke WhatsApp <b>+${phoneNumber}</b>.</p>
           <p style="margin-bottom:12px;color:#b91c1c;font-size:12.5px">Berlaku selama 5 menit.</p>
-          <input
-            id="swal-token-input"
-            type="text"
-            maxlength="6"
-            autocomplete="off"
-            placeholder="Masukkan 6 digit token"
-            style="width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:16px;letter-spacing:4px;text-transform:uppercase;text-align:center"
-          />
+          <input id="swal-token-input" type="text" maxlength="6" autocomplete="off" placeholder="Masukkan 6 digit token" style="width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:16px;letter-spacing:4px;text-transform:uppercase;text-align:center" />
         </div>
       `,
       confirmButtonText: "Verifikasi",
@@ -635,46 +662,18 @@ const LoginPage = () => {
       showCancelButton: true,
       allowOutsideClick: false,
       preConfirm: () => {
-        const inputEl = document.getElementById("swal-token-input");
-        const enteredToken = String(inputEl?.value || "")
+        const enteredToken = String(document.getElementById("swal-token-input")?.value || "")
           .trim()
           .toUpperCase();
-
-        if (!enteredToken) {
-          Swal.showValidationMessage(
-            "Token yang dimasukan salah, pastikan Token Benar"
-          );
+        if (!enteredToken || Date.now() > expiresAt || enteredToken !== generatedToken) {
+          Swal.showValidationMessage("Token yang dimasukan salah, pastikan Token Benar");
           return false;
         }
-
-        if (Date.now() > expiresAt) {
-          Swal.showValidationMessage(
-            "Token yang dimasukan salah, pastikan Token Benar"
-          );
-          return false;
-        }
-
-        if (enteredToken !== generatedToken) {
-          Swal.showValidationMessage(
-            "Token yang dimasukan salah, pastikan Token Benar"
-          );
-          return false;
-        }
-
         return enteredToken;
       },
     });
 
     if (verifyResult.isConfirmed && verifyResult.value) {
-      if (Date.now() > expiresAt) {
-        await Swal.fire({
-          icon: "error",
-          title: "Token Salah",
-          text: "Token yang dimasukan salah, pastikan Token Benar",
-        });
-        return;
-      }
-
       await openPasswordCreationPopup(phoneNumber);
     }
   };
@@ -685,13 +684,7 @@ const LoginPage = () => {
       html: `
         <div style="text-align:left;font-size:14px;line-height:1.5">
           <p style="margin-bottom:10px">Masukkan No HP Anda untuk mengecek status penduduk aktif dan mengirim 6 digit token via WA.</p>
-          <input
-            id="swal-phone-input"
-            type="tel"
-            value="${String(prefilledPhone || "").replace(/"/g, "&quot;")}"
-            placeholder="Contoh: 081234567890 atau +6281234567890"
-            style="width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:14px"
-          />
+          <input id="swal-phone-input" type="tel" value="${String(prefilledPhone || "").replace(/"/g, "&quot;")}" placeholder="Contoh: 081234567890 atau +6281234567890" style="width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:8px;font-size:14px" />
         </div>
       `,
       confirmButtonText: "Kirim Token",
@@ -714,18 +707,10 @@ const LoginPage = () => {
     const rawPhoneInput = phonePopup.value;
     const targetPhone = normalizePhoneNumber(rawPhoneInput);
 
-    Swal.fire({
-      title: "Memeriksa No HP...",
-      text: "Mengecek status penduduk aktif",
-      allowOutsideClick: false,
-      didOpen: () => {
-        Swal.showLoading();
-      },
-    });
+    Swal.fire({ title: "Memeriksa No HP...", text: "Mengecek status penduduk aktif", allowOutsideClick: false, didOpen: () => Swal.showLoading() });
 
     try {
       const checkResult = await findActiveResidentByPhone(rawPhoneInput);
-
       if (!checkResult.isActiveResident) {
         await Swal.fire({
           icon: "warning",
@@ -738,11 +723,7 @@ const LoginPage = () => {
       const token = generateRandomAlphanumericToken(6);
       const expiresAt = Date.now() + TOKEN_EXPIRY_MS;
 
-      Swal.update({
-        title: "Mengirim Token...",
-        text: `Mengirim 6 digit token ke WA +${targetPhone}`,
-      });
-
+      Swal.update({ title: "Mengirim Token...", text: `Mengirim 6 digit token ke WA +${targetPhone}` });
       await sendTokenViaFonnte(targetPhone, token);
       Swal.close();
 
@@ -756,95 +737,81 @@ const LoginPage = () => {
     }
   };
 
-  const authenticateUserWithPhoneVariants = async (identifier, password) => {
-    try {
-      return await loginWithFirebase(identifier, password);
-    } catch (primaryError) {
-      if (primaryError?.code === "PHONE_NOT_VERIFIED") {
-        throw primaryError;
+  const authenticateUserWithPhoneVariants = async (identifier, password, mode = "user") => {
+    const cleanId = String(identifier || "").trim();
+    const cleanPwd = String(password || "");
+    const inputId = cleanId.toLowerCase();
+    const variants = getPhoneVariants(cleanId);
+
+    const usersSnap = await getDocs(collection(db, "users"));
+    let matchedDoc = null;
+
+    usersSnap.forEach((d) => {
+      if (matchedDoc) return;
+      const data = d.data() || {};
+      const docStatus = String(data.status || "").trim().toLowerCase();
+      if (docStatus !== "aktif") return;
+
+      const docPwd = String(data.password ?? "");
+      const isPasswordMatch = docPwd === cleanPwd || docPwd.trim() === cleanPwd.trim();
+      if (!isPasswordMatch) return;
+
+      if (mode === "client") {
+        const docClientId = String(data.id_client || data.idClient || "").trim();
+        if (docClientId && docClientId === cleanId) {
+          matchedDoc = { id: d.id, docId: d.id, ...data };
+        }
+        return;
       }
 
-      const inputId = String(identifier || "").trim().toLowerCase();
-      const inputPwd = String(password || "");
-      const variants = getPhoneVariants(identifier);
-
-      const usersSnap = await getDocs(collection(db, "users"));
-      let matchedDoc = null;
-
-      usersSnap.forEach((d) => {
-        if (matchedDoc) return;
-        const data = d.data() || {};
-        const docStatus = String(data.status || "").trim().toLowerCase();
-        if (docStatus !== "aktif") return;
-
-        const docUser = String(data.username || "").trim().toLowerCase();
-        const docIdClient = String(data.id_client || "").trim().toLowerCase();
-        const docPhoneVariants = getPhoneVariants(
-          data.hp || data.no_hp || data.no_telepon || data.username
-        );
-
-        let isIdentifierMatch =
-          (inputId && docUser === inputId) ||
-          (inputId && docIdClient === inputId);
-
-        if (!isIdentifierMatch) {
-          for (const v of variants) {
-            if (docPhoneVariants.has(v) || docUser === v) {
-              isIdentifierMatch = true;
-              break;
-            }
+      const docUser = String(data.username || "").trim().toLowerCase();
+      const docPhoneVariants = getPhoneVariants(data.hp || data.no_hp || data.no_telepon || data.username);
+      let isIdentifierMatch = Boolean(inputId && docUser === inputId);
+      if (!isIdentifierMatch) {
+        for (const v of variants) {
+          if (docPhoneVariants.has(v) || docUser === v) {
+            isIdentifierMatch = true;
+            break;
           }
         }
-
-        const docPwd = String(data.password ?? "");
-        const isPasswordMatch =
-          docPwd === inputPwd || docPwd.trim() === inputPwd.trim();
-
-        if (isIdentifierMatch && isPasswordMatch) {
-          matchedDoc = { id: d.id, ...data };
-        }
-      });
-
-      if (!matchedDoc) {
-        throw primaryError;
       }
 
-      const userData = {
-        ...matchedDoc,
-        level: matchedDoc.level || matchedDoc.level_akun || "",
-        level_akun: matchedDoc.level_akun || matchedDoc.level || "",
-        permissions: matchedDoc.permissions || matchedDoc.hak_akses || {},
-        hak_akses: matchedDoc.hak_akses || matchedDoc.permissions || {},
-      };
+      if (isIdentifierMatch) {
+        matchedDoc = { id: d.id, docId: d.id, ...data };
+      }
+    });
 
-      const resolvedLevel = userData.level_akun || userData.level || "warga";
-      const resolvedPermissions =
-        userData.hak_akses || userData.permissions || {};
-
-      localStorage.setItem("user", JSON.stringify(userData));
-      dispatch({
-        type: "SET_AUTH",
-        payload: {
-          isAuthenticated: true,
-          user: userData,
-          userLevel: resolvedLevel,
-          userPermissions: resolvedPermissions,
-          idClient: userData.id_client || null,
-          subscriptionStatus: {
-            isValid: true,
-            daysRemaining: 365,
-            message: "",
-          },
-        },
-      });
-      dispatch({
-        type: "UPDATE_USER_PERMISSIONS",
-        payload: resolvedPermissions,
-      });
-      dispatch({ type: "SET_ID_CLIENT", payload: userData.id_client || null });
-
-      return userData;
+    if (!matchedDoc && typeof loginWithFirebase === "function") {
+      try {
+        return await loginWithFirebase(cleanId, cleanPwd, mode);
+      } catch (err) {
+        if (err?.code === "PHONE_NOT_VERIFIED") throw err;
+        throw new Error("CREDENTIAL_INVALID");
+      }
     }
+
+    if (!matchedDoc) {
+      throw new Error("CREDENTIAL_INVALID");
+    }
+
+    const userData = {
+      ...matchedDoc,
+      docId: matchedDoc.id,
+      login_mode: mode,
+      level: matchedDoc.level || matchedDoc.level_akun || "",
+      level_akun: matchedDoc.level_akun || matchedDoc.level || "",
+      permissions: matchedDoc.permissions || matchedDoc.hak_akses || {},
+      hak_akses: matchedDoc.hak_akses || matchedDoc.permissions || {},
+    };
+
+    if (mode === "user" && !isPhoneVerifiedRecord(userData)) {
+      const err = new Error("No HP belum terverifikasi.");
+      err.code = "PHONE_NOT_VERIFIED";
+      err.userData = userData;
+      throw err;
+    }
+
+    return userData;
   };
 
   const handleSubmit = async (e) => {
@@ -854,18 +821,14 @@ const LoginPage = () => {
     try {
       const userData = await authenticateUserWithPhoneVariants(
         formData.identifier,
-        formData.password
+        formData.password,
+        loginAs
       );
 
       if (loginAs === "user" && !isSuperAdminRecord(userData)) {
-        const isVerified = await checkUserPhoneVerifiedInFirebase(
-          formData.identifier,
-          userData
-        );
-
+        const isVerified = await checkUserPhoneVerifiedInFirebase(formData.identifier, userData);
         if (!isVerified) {
           clearUnverifiedSession();
-
           const res = await Swal.fire({
             icon: "warning",
             title: "No HP Belum Terverifikasi",
@@ -875,28 +838,16 @@ const LoginPage = () => {
             showCancelButton: true,
             allowOutsideClick: false,
           });
-
-          clearUnverifiedSession();
-
           if (res.isConfirmed) {
-            await handleOpenPhoneVerification(
-              formData.identifier || userData?.hp || ""
-            );
+            await handleOpenPhoneVerification(formData.identifier || userData?.hp || "");
           }
-
-          clearUnverifiedSession();
           return;
         }
       }
 
-      const isClientActive = await checkClientSubscriptionActive(
-        userData,
-        state?.auth
-      );
-
+      const isClientActive = await checkClientSubscriptionActive(userData, state?.auth);
       if (!isClientActive) {
         clearUnverifiedSession();
-
         await Swal.fire({
           icon: "error",
           title: "Langganan Tidak Aktif",
@@ -905,48 +856,60 @@ const LoginPage = () => {
         return;
       }
 
-      const { roleKey, menuPermissions } = await loadRolePermissionsFromFirebase(
-        userData.level
-      );
+      const sessionSync = await pushLoginSessionToFirebase(userData, loginAs);
+      const { roleKey, menuPermissions } = await loadRolePermissionsFromFirebase(userData.level);
 
+      const { password: _pwd, ...safeUserData } = userData;
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const nowHms = formatHMS(nowMs);
       const enrichedUser = {
-        ...userData,
+        ...safeUserData,
+        docId: sessionSync?.docId || safeUserData.docId,
+        sessionId: sessionSync?.sessionId || safeUserData.sessionId,
+        sessionActive: true,
+        waktu_interaksi: nowHms,
+        waktu_interaksi_hms: nowHms,
+        waktu_interaksi_iso: nowIso,
+        waktu_interaksi_ts: nowMs,
         level: roleKey,
         login_mode: loginAs,
       };
 
-      dispatch({ type: "SET_USER", payload: enrichedUser });
       dispatch({
-        type: "SET_USER_PERMISSIONS",
+        type: "SET_AUTH",
         payload: {
+          isAuthenticated: true,
+          user: enrichedUser,
           userLevel: roleKey,
           userPermissions: menuPermissions,
+          idClient: enrichedUser.id_client || null,
+          subscriptionStatus: { isValid: true, daysRemaining: 365, message: "" },
         },
       });
+      dispatch({ type: "SET_USER", payload: enrichedUser });
+      dispatch({ type: "UPDATE_USER_PERMISSIONS", payload: menuPermissions });
+      dispatch({ type: "SET_ID_CLIENT", payload: enrichedUser.id_client || null });
 
       localStorage.setItem("app_user", JSON.stringify(enrichedUser));
       localStorage.setItem("app_user_level", roleKey);
-      localStorage.setItem(
-        "app_user_permissions",
-        JSON.stringify(menuPermissions)
-      );
+      localStorage.setItem("app_user_permissions", JSON.stringify(menuPermissions));
       if (userData.id !== undefined && userData.id !== null) {
         localStorage.setItem("userId", String(userData.id));
       }
 
-      Swal.fire({
+      await Swal.fire({
         icon: "success",
         title: "Login Berhasil!",
         text: `Selamat datang, ${userData.nama || userData.username}`,
-        timer: 1800,
+        timer: 1200,
         showConfirmButton: false,
       });
 
       window.location.href = "/dashboard";
     } catch (error) {
-      clearUnverifiedSession();
-
       if (error?.code === "PHONE_NOT_VERIFIED") {
+        clearUnverifiedSession();
         const res = await Swal.fire({
           icon: "warning",
           title: "No HP Belum Terverifikasi",
@@ -956,16 +919,9 @@ const LoginPage = () => {
           showCancelButton: true,
           allowOutsideClick: false,
         });
-
-        clearUnverifiedSession();
-
         if (res.isConfirmed) {
-          await handleOpenPhoneVerification(
-            formData.identifier || error?.userData?.hp || ""
-          );
+          await handleOpenPhoneVerification(formData.identifier || error?.userData?.hp || "");
         }
-
-        clearUnverifiedSession();
         return;
       }
 
@@ -975,12 +931,25 @@ const LoginPage = () => {
         msg.toLowerCase().includes("kadaluwarsa") ||
         msg.toLowerCase().includes("tidak aktif");
 
+      if (msg === "CREDENTIAL_INVALID" || isInactiveClientError) {
+        clearUnverifiedSession();
+        await Swal.fire({
+          icon: "error",
+          title: isInactiveClientError ? "Langganan Tidak Aktif" : "Login Gagal!",
+          text: isInactiveClientError
+            ? "Anda tidak bisa mendapat layanan, dikarenakan RT anda sudah tidak berlangganan layanan aplikasi RT (SIRTU)/masa langganan kadaluwarsa, hubungi Ketua RT Anda"
+            : loginAs === "client"
+              ? "ID Client atau password tidak sesuai, pastikan ID Client dan password benar"
+              : "Password tidak sesuai, pastikan password yang anda entry benar",
+        });
+        return;
+      }
+
+      console.error("Login error:", error);
       await Swal.fire({
         icon: "error",
-        title: isInactiveClientError ? "Langganan Tidak Aktif" : "Login Gagal!",
-        text: isInactiveClientError
-          ? "Anda tidak bisa mendapat layanan, dikarenakan RT anda sudah tidak berlangganan layanan aplikasi RT (SIRTU)/masa langganan kadaluwarsa, hubungi Ketua RT Anda"
-          : "Password tidak sesuai, pastikan password yang anda entry benar",
+        title: "Terjadi Kesalahan",
+        text: msg || "Gagal memproses login.",
       });
     } finally {
       setLoading(false);
@@ -1082,9 +1051,7 @@ const LoginPage = () => {
                   <div className="min-w-0">
                     <div
                       className={`text-sm font-semibold ${
-                        loginAs === "client"
-                          ? "text-blue-900"
-                          : "text-gray-800"
+                        loginAs === "client" ? "text-blue-900" : "text-gray-800"
                       }`}
                     >
                       Client
@@ -1107,11 +1074,7 @@ const LoginPage = () => {
                 value={formData.identifier}
                 onChange={handleInputChange}
                 className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
-                placeholder={
-                  loginAs === "client"
-                    ? "Masukkan ID Client"
-                    : "Masukkan No HP"
-                }
+                placeholder={loginAs === "client" ? "Masukkan ID Client" : "Masukkan No HP"}
                 required
               />
             </div>

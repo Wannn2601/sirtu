@@ -12,9 +12,9 @@ const AboutPage = () => {
         {/* Description Section */}
         <div className="text-center mb-8 space-y-4">
           <p className="text-gray-700 leading-relaxed">
-            Dibangun dan didedikasikan untuk masyarakat RT 05 RW 08
+            Solusi teknologi yang dirancang untuk modernisasi tata kelola rukun tetangga (RT)
             <br />
-            Kelurahan Padangsari - Banyumanik Semarang
+            Lebih cepat, transparant, dan mudah diakses oleh seluruh pengurus RT dan warga.
           </p>
           <p className="text-gray-600 italic text-lg font-medium">
             "Semoga mempermudah dan menjadi ladang amalan ibadah"
@@ -39,7 +39,8 @@ const AboutPage = () => {
 
         {/* Footer */}
         <div className="text-center pt-6 border-t border-gray-200">
-          <p className="text-gray-600 font-semibold tracking-wide">Tercipta - Amanah - Transparan</p>
+          <p className="text-gray-600 font-semibold tracke">Pengayom 0508</p>
+          <p className="text-gray-600 font-small tracking-wide">Modern - Akuntabel - Transparan</p>
         </div>
       </div>
     </div>
