@@ -18,7 +18,7 @@ import { db } from "../services/firebase";
 import { normalizeRoleKey } from "../utils/accessControl";
 
 const FONNTE_VERIFICATION_TOKEN = "znnG3G6TfBh2g7z2Hcgf";
-const TOKEN_EXPIRY_MS = 5 * 60 * 1000; // 5 menit
+const TOKEN_EXPIRY_MS = 30 * 60 * 1000; // 5 menit
 
 const generateRandomAlphanumericToken = (length = 6) => {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";

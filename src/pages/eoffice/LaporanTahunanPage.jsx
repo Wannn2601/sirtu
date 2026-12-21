@@ -391,15 +391,10 @@ const LaporanTahunanPage = () => {
     );
     if (exactCatRate) return exactCatRate;
 
-    const generalRate = candidates.find(
-      (r) => !String(r.kategori || r.kategori_akun || "").trim()
-    );
-    return generalRate || candidates[0];
+    return null;
   };
 
-  // Mengambil tarif IPL sesuai SetIuranWargaPage:
-  // Hanya berlaku mulai periode tarif yang memang ada di iurRates (mis. 2025 & 2026);
-  // jika targetYear lebih kecil dari tahun tarif pertama yang tersedia, mengembalikan null (belum ada tarif IPL).
+  // [PERBAIKAN PIUTANG] Hanya ambil tarif yang benar-benar diset untuk posTarget, tahun, bulan, dan kategori tersebut.
   const getNominalForMonth = (
     monthKey,
     year,
@@ -407,57 +402,38 @@ const LaporanTahunanPage = () => {
     posTarget = "KAS RT"
   ) => {
     const monthIndex = MONTH_KEYS.indexOf(monthKey) + 1;
-    const targetSerial = Number(year) * 12 + monthIndex;
-
-    const parsedRates = (iurRates || [])
-      .map((r) => {
-        const period = parseRatePeriod(r);
-        if (!period) return null;
-        const pos = String(r.pos_penerimaan || "KAS RT")
-          .trim()
-          .toUpperCase();
-        return {
-          raw: r,
-          month: period.month,
-          year: period.year,
-          serial: period.year * 12 + period.month,
-          pos,
-        };
-      })
-      .filter(Boolean);
-
-    if (parsedRates.length === 0) return null;
-
-    const posPool = parsedRates.filter((item) => item.pos === posTarget);
-    const activePool = posPool.length > 0 ? posPool : parsedRates;
-
-    const earliestRate = [...activePool].sort((a, b) => a.serial - b.serial)[0];
-    if (earliestRate && targetSerial < earliestRate.serial) {
+    if (monthIndex <= 0 || !Array.isArray(iurRates) || iurRates.length === 0) {
       return null;
     }
 
-    const exactMatches = activePool
-      .filter((item) => item.serial === targetSerial)
-      .map((item) => item.raw);
+    const targetPos = String(posTarget || "KAS RT")
+      .trim()
+      .toUpperCase();
 
-    const exactRate = pickRateForKategori(exactMatches, kategori);
-    if (exactRate) {
-      return Number(exactRate.besaran_iuran) || 0;
-    }
+    const exactMatches = iurRates
+      .filter((r) => {
+        const period = parseRatePeriod(r);
+        if (!period) return false;
+        const pos = String(r.pos_penerimaan || "KAS RT")
+          .trim()
+          .toUpperCase();
+        return (
+          pos === targetPos &&
+          period.year === Number(year) &&
+          period.month === monthIndex
+        );
+      })
+      .sort((a, b) => {
+        const timeA = Date.parse(a.updatedAt || a.createdAt || 0) || 0;
+        const timeB = Date.parse(b.updatedAt || b.createdAt || 0) || 0;
+        return timeB - timeA;
+      });
 
-    const effectivePool = activePool
-      .filter((item) => item.serial <= targetSerial)
-      .sort((a, b) => b.serial - a.serial);
+    const selectedRate = pickRateForKategori(exactMatches, kategori);
+    if (!selectedRate) return null;
 
-    if (effectivePool.length === 0) return null;
-
-    const latestSerial = effectivePool[0].serial;
-    const latestMatches = effectivePool
-      .filter((item) => item.serial === latestSerial)
-      .map((item) => item.raw);
-
-    const effectiveRate = pickRateForKategori(latestMatches, kategori);
-    return effectiveRate ? Number(effectiveRate.besaran_iuran) || 0 : null;
+    const besaran = Number(selectedRate.besaran_iuran);
+    return Number.isFinite(besaran) && besaran > 0 ? besaran : null;
   };
 
   const expandRange = (startKey, endKey) => {
@@ -564,6 +540,7 @@ const LaporanTahunanPage = () => {
     }
   };
 
+  // [PERBAIKAN PIUTANG] Tidak menghitung piutang jika tarif bulan/tahun/kategori belum diset.
   const calculatePiutangForYear = (targetYear) => {
     const currentRealYear = new Date().getFullYear();
     const currentRealMonth = new Date().getMonth() + 1;
@@ -602,6 +579,7 @@ const LaporanTahunanPage = () => {
 
     filteredWarga.forEach((w) => {
       const kategori = resolveWargaKategori(w);
+      const yearPayments = w[`payments_${targetYear}`] || null;
 
       MONTH_KEYS.forEach((monthKey, index) => {
         const monthNumber = index + 1;
@@ -611,7 +589,7 @@ const LaporanTahunanPage = () => {
           return;
         }
 
-        const raw = w[`payments_${targetYear}`]?.[monthKey] || null;
+        const raw = yearPayments?.[monthKey] || null;
         const nominalRate = getNominalForMonth(
           monthKey,
           targetYear,
@@ -619,8 +597,7 @@ const LaporanTahunanPage = () => {
           posTarget
         );
 
-        // Jika belum ada besaran iuran yang diset untuk periode/tahun tersebut,
-        // hanya hitung bila terdapat nilai tunggakan eksplisit pada record pembayaran
+        // Jika tarif belum diset, hanya hitung jika memang ada tunggakan eksplisit yang tercatat
         if (nominalRate === null) {
           if (
             raw?.status !== "lunas" &&
@@ -731,7 +708,6 @@ const LaporanTahunanPage = () => {
       return "Lain-lain";
     };
 
-    // Transaksi pada Tahun Buku & Jenis Laporan (KAS -> RT, PKK -> PKK)
     const tahunTransaksi = (laporanKeuanganData || []).filter((item) => {
       if (!item.tanggal) return false;
       const itemYear = new Date(item.tanggal).getFullYear();
@@ -862,6 +838,8 @@ const LaporanTahunanPage = () => {
       totalPendapatan,
       totalBelanja,
       saldoDana,
+      threeYearStart,
+      threeYearEnd,
       totalHutang3Th,
       totalByrHutang3Th,
       selisihHutangPihak3,
@@ -885,6 +863,9 @@ const LaporanTahunanPage = () => {
     keringananData,
     iurRates,
   ]);
+
+  const hutang3TahunLabel = `Hutang pihak ke 3 dalam 3 Tahun (${reportSummary.threeYearStart} s.d. ${reportSummary.threeYearEnd})`;
+  const hutangTerbayarLabel = `Hutang terbayar dalam 3 Tahun (${reportSummary.thBerjalan})`;
 
   const toAlphabetIndex = (index) => String.fromCharCode(97 + index);
 
@@ -934,18 +915,8 @@ const LaporanTahunanPage = () => {
           "Rp.",
           reportSummary.selisihHutangPihak3,
         ],
-        [
-          "a.",
-          "Hutang pihak ke 3 dalam 3 Tahun",
-          "Rp.",
-          reportSummary.totalHutang3Th,
-        ],
-        [
-          "b.",
-          "Hutang terbayar dalam 3 Tahun",
-          "Rp.",
-          reportSummary.totalByrHutang3Th,
-        ],
+        ["a.", hutang3TahunLabel, "Rp.", reportSummary.totalHutang3Th],
+        ["b.", hutangTerbayarLabel, "Rp.", reportSummary.totalByrHutang3Th],
         ["5.", "Piutang Pendapatan", "Rp.", reportSummary.totalPiutang],
         [
           "a.",
@@ -1144,7 +1115,7 @@ const LaporanTahunanPage = () => {
                 </tr>
                 <tr>
                   <td style="border:1px solid #000;padding:5px;font-size:10px;text-align:center;">a.</td>
-                  <td style="border:1px solid #000;padding:5px;font-size:10px;padding-left:18px;">Hutang pihak ke 3 dalam 3 Tahun</td>
+                  <td style="border:1px solid #000;padding:5px;font-size:10px;padding-left:18px;">${hutang3TahunLabel}</td>
                   <td style="border:1px solid #000;padding:5px;font-size:10px;text-align:center;">Rp.</td>
                   <td style="border:1px solid #000;padding:5px;font-size:10px;text-align:right;">${formatCurrency(
                     reportSummary.totalHutang3Th
@@ -1152,7 +1123,7 @@ const LaporanTahunanPage = () => {
                 </tr>
                 <tr>
                   <td style="border:1px solid #000;padding:5px;font-size:10px;text-align:center;">b.</td>
-                  <td style="border:1px solid #000;padding:5px;font-size:10px;padding-left:18px;">Hutang terbayar dalam 3 Tahun</td>
+                  <td style="border:1px solid #000;padding:5px;font-size:10px;padding-left:18px;">${hutangTerbayarLabel}</td>
                   <td style="border:1px solid #000;padding:5px;font-size:10px;text-align:center;">Rp.</td>
                   <td style="border:1px solid #000;padding:5px;font-size:10px;text-align:right;">${formatCurrency(
                     reportSummary.totalByrHutang3Th
@@ -1535,7 +1506,7 @@ const LaporanTahunanPage = () => {
                     a.
                   </td>
                   <td className="border border-slate-400 px-4 py-2 pl-8">
-                    Hutang pihak ke 3 dalam 3 Tahun
+                    {hutang3TahunLabel}
                   </td>
                   <td className="border border-slate-400 px-3 py-2 text-center">
                     Rp.
@@ -1549,7 +1520,7 @@ const LaporanTahunanPage = () => {
                     b.
                   </td>
                   <td className="border border-slate-400 px-4 py-2 pl-8">
-                    Hutang terbayar dalam 3 Tahun
+                    {hutangTerbayarLabel}
                   </td>
                   <td className="border border-slate-400 px-3 py-2 text-center">
                     Rp.

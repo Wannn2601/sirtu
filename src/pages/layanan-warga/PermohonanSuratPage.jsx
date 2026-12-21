@@ -45,6 +45,7 @@ const normalizeRole = (user) =>
   String(
     user?.role ||
       user?.level ||
+      user?.level_akun ||
       user?.userRole ||
       user?.tipe_akun ||
       user?.jabatan ||
@@ -55,9 +56,29 @@ const normalizeRole = (user) =>
     .replace(/\s+/g, " ")
     .trim()
 
+const isSuperAdminRole = (user) =>
+  ["superadmin", "super admin"].includes(normalizeRole(user))
+
+const isRtOrSekretarisRole = (user) =>
+  [
+    "pak rt",
+    "ketua rt",
+    "rt",
+    "sekretaris rt",
+    "sekretaris",
+  ].includes(normalizeRole(user))
+
 const isPrivilegedStatusRole = (user) => {
   const role = normalizeRole(user)
-  return ["superadmin", "super admin", "pak rt", "ketua rt", "rt"].includes(role)
+  return [
+    "superadmin",
+    "super admin",
+    "pak rt",
+    "ketua rt",
+    "rt",
+    "sekretaris rt",
+    "sekretaris",
+  ].includes(role)
 }
 
 const canDownloadPDF = (status) =>
@@ -114,10 +135,12 @@ const PermohonanSuratPage = () => {
   const [showDetailModal, setShowDetailModal] = useState(false)
   const [selectedPermohonan, setSelectedPermohonan] = useState(null)
   const [isEditMode, setIsEditMode] = useState(false)
+  const [selectedKeluargaOption, setSelectedKeluargaOption] = useState("")
   const [keteranganDraft, setKeteranganDraft] = useState("")
   const [savingKeterangan, setSavingKeterangan] = useState(false)
 
   // Filter states
+  const [filterKepalaKeluarga, setFilterKepalaKeluarga] = useState("Keseluruhan")
   const [filterKelurahan, setFilterKelurahan] = useState("Keseluruhan")
   const [filterRTRW, setFilterRTRW] = useState("Keseluruhan")
   const [filterTahun, setFilterTahun] = useState(new Date().getFullYear().toString())
@@ -138,6 +161,15 @@ const PermohonanSuratPage = () => {
     return {}
   }, [state?.auth?.user])
 
+  const isSuperAdmin = useMemo(
+    () => isSuperAdminRole(loggedInUser),
+    [loggedInUser],
+  )
+  const isRtOrSekretaris = useMemo(
+    () => isRtOrSekretarisRole(loggedInUser),
+    [loggedInUser],
+  )
+  const canSelectAnyKK = isSuperAdmin || isRtOrSekretaris
   const canUpdateStatus = useMemo(
     () => isPrivilegedStatusRole(loggedInUser),
     [loggedInUser],
@@ -180,6 +212,26 @@ const PermohonanSuratPage = () => {
     }
   }, [loggedInUser, wargaList, kkList])
 
+  const kkOptions = useMemo(() => {
+    return kkList
+      .map((kk) => {
+        const noKK = normalizeKK(kk.nomor_kk || kk.no_kk)
+        if (!noKK) return null
+        const kepala =
+          kk.nama_kepala_keluarga ||
+          kk.kepala_keluarga ||
+          kk.nama ||
+          "Tanpa Nama KK"
+        return {
+          no_kk: noKK,
+          label: `${kepala} (${noKK})`,
+          kepala,
+          raw: kk,
+        }
+      })
+      .filter(Boolean)
+  }, [kkList])
+
   const userDefaults = useMemo(() => {
     const normalize = (key) =>
       loggedInUser?.[key] ||
@@ -187,8 +239,15 @@ const PermohonanSuratPage = () => {
       loggedInUser?.[key.toUpperCase()] ||
       ""
     const { kkUser, wargaUser, no_kk } = userKKContext
+    const namaKK =
+      kkUser?.nama_kepala_keluarga ||
+      kkUser?.kepala_keluarga ||
+      normalize("kepala_keluarga") ||
+      normalize("nama_pemilik_akun") ||
+      normalize("nama") ||
+      ""
     return {
-      no_kk,
+      no_kk: normalizeKK(no_kk),
       kota:
         normalize("kota") ||
         normalize("kabupaten_kota") ||
@@ -207,7 +266,7 @@ const PermohonanSuratPage = () => {
         "",
       rt: normalize("rt") || kkUser?.rt || wargaUser?.rt || "",
       rw: normalize("rw") || kkUser?.rw || wargaUser?.rw || "",
-      pemohon: normalize("nama_pemilik_akun") || normalize("nama") || "",
+      pemohon: namaKK,
     }
   }, [loggedInUser, userKKContext])
 
@@ -216,6 +275,13 @@ const PermohonanSuratPage = () => {
   useEffect(() => {
     loadData()
   }, [])
+
+  useEffect(() => {
+    if (loading) return
+    if (!canSelectAnyKK && userKKContext.normalizedNoKK) {
+      setFilterKepalaKeluarga(userKKContext.normalizedNoKK)
+    }
+  }, [loading, canSelectAnyKK, userKKContext.normalizedNoKK])
 
   useEffect(() => {
     if (loading || !loggedInUser) return
@@ -252,16 +318,6 @@ const PermohonanSuratPage = () => {
     }
   }
 
-  const selectableWargaList = useMemo(() => {
-    if (canUpdateStatus || !userKKContext.normalizedNoKK) return wargaList
-    return wargaList.filter((w) => {
-      const wKK = normalizeKK(w.no_kk || w.nomor_kk)
-      const matchByIdKK =
-        userKKContext.kkUser?.id_kk && w.id_kk === userKKContext.kkUser.id_kk
-      return (wKK && wKK === userKKContext.normalizedNoKK) || matchByIdKK
-    })
-  }, [wargaList, canUpdateStatus, userKKContext])
-
   const getPermohonanNoKK = (permohonan) => {
     const directKK = normalizeKK(permohonan?.no_kk || permohonan?.nomor_kk)
     if (directKK) return directKK
@@ -282,6 +338,21 @@ const PermohonanSuratPage = () => {
     }
     return ""
   }
+
+  const selectableWargaByKK = useMemo(() => {
+    const targetKK = normalizeKK(formData.no_kk || userDefaults.no_kk)
+    if (!targetKK) return []
+
+    const kkDoc = kkList.find(
+      (k) => normalizeKK(k.nomor_kk || k.no_kk) === targetKK,
+    )
+
+    return wargaList.filter((w) => {
+      const wKK = normalizeKK(w.no_kk || w.nomor_kk)
+      const matchByIdKK = kkDoc?.id_kk && w.id_kk === kkDoc.id_kk
+      return (wKK && wKK === targetKK) || matchByIdKK
+    })
+  }, [wargaList, kkList, formData.no_kk, userDefaults.no_kk])
 
   const convertToBase64 = (file) =>
     new Promise((resolve, reject) => {
@@ -333,12 +404,17 @@ const PermohonanSuratPage = () => {
 
   const filteredPermohonan = useMemo(() => {
     return permohonanList.filter((permohonan) => {
-      if (!canUpdateStatus) {
-        const permKK = getPermohonanNoKK(permohonan)
+      const permKK = getPermohonanNoKK(permohonan)
+
+      if (!canSelectAnyKK) {
         if (
           !userKKContext.normalizedNoKK ||
           permKK !== userKKContext.normalizedNoKK
         ) {
+          return false
+        }
+      } else if (filterKepalaKeluarga !== "Keseluruhan") {
+        if (permKK !== normalizeKK(filterKepalaKeluarga)) {
           return false
         }
       }
@@ -372,6 +448,7 @@ const PermohonanSuratPage = () => {
         const search = searchTerm.toLowerCase()
         return (
           permohonan.nama?.toLowerCase().includes(search) ||
+          permohonan.pemohon?.toLowerCase().includes(search) ||
           permohonan.nik?.toLowerCase().includes(search) ||
           permohonan.keperluan?.toLowerCase().includes(search)
         )
@@ -381,8 +458,9 @@ const PermohonanSuratPage = () => {
     })
   }, [
     permohonanList,
-    canUpdateStatus,
+    canSelectAnyKK,
     userKKContext.normalizedNoKK,
+    filterKepalaKeluarga,
     wargaList,
     kkList,
     filterKelurahan,
@@ -399,16 +477,18 @@ const PermohonanSuratPage = () => {
   }
 
   const handleOpenModal = (permohonan = null) => {
+    setSelectedKeluargaOption("")
     if (permohonan) {
       setIsEditMode(true)
       setSelectedPermohonan(permohonan)
       setFormData({
         ...createEmptyFormData(userDefaults),
         ...permohonan,
-        no_kk:
+        no_kk: normalizeKK(
           permohonan.no_kk ||
-          getPermohonanNoKK(permohonan) ||
-          userDefaults.no_kk,
+            getPermohonanNoKK(permohonan) ||
+            userDefaults.no_kk,
+        ),
         kota: permohonan.kota || userDefaults.kota,
         kecamatan: permohonan.kecamatan || userDefaults.kecamatan,
         kelurahan: permohonan.kelurahan || userDefaults.kelurahan,
@@ -428,38 +508,107 @@ const PermohonanSuratPage = () => {
     setShowModal(false)
     setIsEditMode(false)
     setSelectedPermohonan(null)
+    setSelectedKeluargaOption("")
   }
 
-  const handleWargaSelect = (wargaId) => {
-    const warga = wargaList.find((w) => w.id === wargaId)
-    if (warga) {
-      const kk = kkList.find(
-        (k) =>
-          (warga.id_kk && k.id_kk === warga.id_kk) ||
-          (warga.no_kk &&
-            normalizeKK(k.nomor_kk || k.no_kk) === normalizeKK(warga.no_kk)),
-      )
+  const handleKKChange = (noKKValue) => {
+    const cleanKK = normalizeKK(noKKValue)
+    const kkDoc = kkList.find(
+      (k) => normalizeKK(k.nomor_kk || k.no_kk) === cleanKK,
+    )
+    const kepala =
+      kkDoc?.nama_kepala_keluarga ||
+      kkDoc?.kepala_keluarga ||
+      kkDoc?.nama ||
+      ""
+
+    setSelectedKeluargaOption("")
+    setFormData((prev) => ({
+      ...prev,
+      no_kk: cleanKK,
+      pemohon: kepala || prev.pemohon,
+      kota: isSuperAdmin
+        ? prev.kota
+        : kkDoc?.kabupaten_kota || prev.kota,
+      kecamatan: isSuperAdmin
+        ? prev.kecamatan
+        : kkDoc?.kecamatan || prev.kecamatan,
+      kelurahan: isSuperAdmin
+        ? prev.kelurahan
+        : kkDoc?.kelurahan || prev.kelurahan,
+      rt: isSuperAdmin ? prev.rt : kkDoc?.rt || prev.rt,
+      rw: isSuperAdmin ? prev.rw : kkDoc?.rw || prev.rw,
+      nama: "",
+      tempat_lahir: "",
+      tanggal_lahir: "",
+      kewarganegaraan: "WNI",
+      agama: "",
+      jenis_kelamin: "",
+      status: "Belum Kawin",
+      pendidikan_terakhir: "",
+      pekerjaan: "",
+      alamat: kkDoc?.alamat || "",
+      nik: "",
+    }))
+  }
+
+  const handleKeluargaSelect = (optionValue) => {
+    setSelectedKeluargaOption(optionValue)
+
+    if (!optionValue || optionValue === "__lain_lain__") {
       setFormData((prev) => ({
         ...prev,
-        no_kk: warga.no_kk || kk?.nomor_kk || kk?.no_kk || prev.no_kk,
-        kota: kk?.kabupaten_kota || warga.kabupaten_kota || prev.kota,
-        kecamatan: kk?.kecamatan || warga.kecamatan || prev.kecamatan,
-        kelurahan: kk?.kelurahan || warga.kelurahan || prev.kelurahan,
-        rt: kk?.rt || warga.rt || prev.rt,
-        rw: kk?.rw || warga.rw || prev.rw,
-        nama: warga.nama || "",
-        tempat_lahir: warga.tempat_lahir || "",
-        tanggal_lahir: warga.tanggal_lahir || "",
-        kewarganegaraan: warga.kewarganegaraan || "WNI",
-        agama: warga.agama || "",
-        jenis_kelamin: warga.jenis_kelamin || "",
-        status: warga.status_perkawinan || "Belum Kawin",
-        pendidikan_terakhir: warga.pendidikan_terakhir || "",
-        pekerjaan: warga.pekerjaan || "",
-        alamat: warga.alamat_tinggal || kk?.alamat || "",
-        nik: warga.nik || "",
+        nama: "",
+        tempat_lahir: "",
+        tanggal_lahir: "",
+        kewarganegaraan: "WNI",
+        agama: "",
+        jenis_kelamin: "",
+        status: "Belum Kawin",
+        pendidikan_terakhir: "",
+        pekerjaan: "",
+        alamat: "",
+        nik: "",
       }))
+      return
     }
+
+    const warga = wargaList.find((w) => w.id === optionValue)
+    if (!warga) return
+
+    const kk = kkList.find(
+      (k) =>
+        (warga.id_kk && k.id_kk === warga.id_kk) ||
+        (warga.no_kk &&
+          normalizeKK(k.nomor_kk || k.no_kk) === normalizeKK(warga.no_kk)),
+    )
+
+    setFormData((prev) => ({
+      ...prev,
+      no_kk: normalizeKK(warga.no_kk || kk?.nomor_kk || kk?.no_kk || prev.no_kk),
+      kota: isSuperAdmin
+        ? prev.kota
+        : kk?.kabupaten_kota || warga.kabupaten_kota || prev.kota,
+      kecamatan: isSuperAdmin
+        ? prev.kecamatan
+        : kk?.kecamatan || warga.kecamatan || prev.kecamatan,
+      kelurahan: isSuperAdmin
+        ? prev.kelurahan
+        : kk?.kelurahan || warga.kelurahan || prev.kelurahan,
+      rt: isSuperAdmin ? prev.rt : kk?.rt || warga.rt || prev.rt,
+      rw: isSuperAdmin ? prev.rw : kk?.rw || warga.rw || prev.rw,
+      nama: warga.nama || "",
+      tempat_lahir: warga.tempat_lahir || "",
+      tanggal_lahir: warga.tanggal_lahir || "",
+      kewarganegaraan: warga.kewarganegaraan || "WNI",
+      agama: warga.agama || "",
+      jenis_kelamin: warga.jenis_kelamin || "",
+      status: warga.status_perkawinan || "Belum Kawin",
+      pendidikan_terakhir: warga.pendidikan_terakhir || "",
+      pekerjaan: warga.pekerjaan || "",
+      alamat: warga.alamat_tinggal || kk?.alamat || "",
+      nik: warga.nik || "",
+    }))
   }
 
   const handleSubmit = async (e) => {
@@ -471,9 +620,13 @@ const PermohonanSuratPage = () => {
     }
 
     try {
+      const resolvedKK = canSelectAnyKK
+        ? normalizeKK(formData.no_kk || userDefaults.no_kk)
+        : userDefaults.no_kk
+
       const dataToSave = {
         ...formData,
-        no_kk: formData.no_kk || userDefaults.no_kk || "",
+        no_kk: resolvedKK || "",
         createdByUserId:
           loggedInUser?.id ||
           loggedInUser?.uid ||
@@ -540,7 +693,7 @@ const PermohonanSuratPage = () => {
     if (!canUpdateStatus) {
       Swal.fire(
         "Akses Ditolak",
-        "Perubahan status hanya dapat dilakukan oleh akun Pak RT atau Superadmin.",
+        "Perubahan status hanya dapat dilakukan oleh akun Pak RT, Sekretaris, atau Superadmin.",
         "warning",
       )
       return
@@ -870,6 +1023,10 @@ const PermohonanSuratPage = () => {
     )
   }
 
+  const wilayahInputClass = isSuperAdmin
+    ? "w-full px-3 py-2 border border-gray-300 rounded-lg bg-white"
+    : "w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100 text-gray-600 cursor-not-allowed"
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -878,7 +1035,7 @@ const PermohonanSuratPage = () => {
           <h1 className="text-2xl font-bold text-gray-800">Permohonan Surat</h1>
           <p className="text-sm text-gray-600 mt-1">
             Layanan Warga - Permohonan Surat
-            {!canUpdateStatus && userKKContext.no_kk
+            {!canSelectAnyKK && userKKContext.no_kk
               ? ` • No. KK: ${userKKContext.no_kk}`
               : ""}
           </p>
@@ -900,7 +1057,39 @@ const PermohonanSuratPage = () => {
           <Filter className="w-4 h-4 text-gray-600" />
           <h3 className="font-semibold text-gray-800">Filter</h3>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">
+              Kepala Keluarga
+            </label>
+            {canSelectAnyKK ? (
+              <select
+                value={filterKepalaKeluarga}
+                onChange={(e) => setFilterKepalaKeluarga(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+              >
+                <option value="Keseluruhan">Keseluruhan</option>
+                {kkOptions.map((item) => (
+                  <option key={item.no_kk} value={item.no_kk}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="text"
+                readOnly
+                value={
+                  kkOptions.find((k) => k.no_kk === userKKContext.normalizedNoKK)
+                    ?.label ||
+                  userDefaults.pemohon ||
+                  userKKContext.no_kk ||
+                  "-"
+                }
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100 text-gray-600 cursor-not-allowed"
+              />
+            )}
+          </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">
               Kelurahan
@@ -1154,8 +1343,8 @@ const PermohonanSuratPage = () => {
                       onChange={(e) =>
                         setFormData({ ...formData, kota: e.target.value })
                       }
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-50"
-                      readOnly
+                      className={wilayahInputClass}
+                      readOnly={!isSuperAdmin}
                     />
                   </div>
                   <div>
@@ -1168,8 +1357,8 @@ const PermohonanSuratPage = () => {
                       onChange={(e) =>
                         setFormData({ ...formData, kecamatan: e.target.value })
                       }
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-50"
-                      readOnly
+                      className={wilayahInputClass}
+                      readOnly={!isSuperAdmin}
                     />
                   </div>
                   <div>
@@ -1182,8 +1371,8 @@ const PermohonanSuratPage = () => {
                       onChange={(e) =>
                         setFormData({ ...formData, kelurahan: e.target.value })
                       }
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-50"
-                      readOnly
+                      className={wilayahInputClass}
+                      readOnly={!isSuperAdmin}
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -1197,8 +1386,8 @@ const PermohonanSuratPage = () => {
                         onChange={(e) =>
                           setFormData({ ...formData, rt: e.target.value })
                         }
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-50"
-                        readOnly
+                        className={wilayahInputClass}
+                        readOnly={!isSuperAdmin}
                       />
                     </div>
                     <div>
@@ -1211,49 +1400,73 @@ const PermohonanSuratPage = () => {
                         onChange={(e) =>
                           setFormData({ ...formData, rw: e.target.value })
                         }
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-50"
-                        readOnly
+                        className={wilayahInputClass}
+                        readOnly={!isSuperAdmin}
                       />
                     </div>
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">
-                    Pemohon
-                  </label>
-                  <input
-                    type="text"
-                    value={formData.pemohon}
-                    className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-50"
-                    readOnly
-                  />
-                  <p className="text-xs text-gray-500 mt-1">
-                    ← nama pemilik user
-                  </p>
-                </div>
-
-                {!isEditMode && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Pilih Warga
+                      Pemohon / Nama KK
                     </label>
-                    <select
-                      onChange={(e) => handleWargaSelect(e.target.value)}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-                    >
-                      <option value="">-- Pilih Warga --</option>
-                      {selectableWargaList.map((warga) => (
-                        <option key={warga.id} value={warga.id}>
-                          {warga.nama + " - " + (warga.nik || "")}
-                        </option>
-                      ))}
-                    </select>
+                    {canSelectAnyKK ? (
+                      <select
+                        value={formData.no_kk}
+                        onChange={(e) => handleKKChange(e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white"
+                      >
+                        {kkOptions.map((item) => (
+                          <option key={item.no_kk} value={item.no_kk}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={
+                          formData.pemohon
+                            ? `${formData.pemohon}${formData.no_kk ? ` (${formData.no_kk})` : ""}`
+                            : formData.no_kk || "-"
+                        }
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-gray-100 text-gray-600 cursor-not-allowed"
+                        readOnly
+                      />
+                    )}
                     <p className="text-xs text-gray-500 mt-1">
-                      ← Isi nama warga sesuai No. KK user login
+                      {canSelectAnyKK
+                        ? "Default KK akun login; dapat memilih KK warga lain"
+                        : "Terkunci sesuai KK akun login"}
                     </p>
                   </div>
-                )}
+
+                  {!isEditMode && (
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Pilih Keluarga
+                      </label>
+                      <select
+                        value={selectedKeluargaOption}
+                        onChange={(e) => handleKeluargaSelect(e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg bg-white"
+                      >
+                        <option value="">-- Pilih Keluarga --</option>
+                        {selectableWargaByKK.map((warga) => (
+                          <option key={warga.id} value={warga.id}>
+                            {warga.nama + (warga.nik ? ` - ${warga.nik}` : "")}
+                          </option>
+                        ))}
+                        <option value="__lain_lain__">Lain-lain</option>
+                      </select>
+                      <p className="text-xs text-gray-500 mt-1">
+                        Pilih anggota KK untuk autofill, atau Lain-lain untuk isi manual
+                      </p>
+                    </div>
+                  )}
+                </div>
 
                 <div className="border-t border-gray-200 pt-4 space-y-4">
                   <h3 className="font-semibold text-gray-800">
@@ -1670,7 +1883,6 @@ const PermohonanSuratPage = () => {
                   </div>
                 </div>
 
-                {/* Keterangan Penolakan */}
                 {(selectedPermohonan.status_permohonan === "Ditolak" ||
                   selectedPermohonan.keterangan_penolakan) && (
                   <div className="border border-red-200 bg-red-50 rounded-lg p-4 space-y-2">
@@ -1708,7 +1920,6 @@ const PermohonanSuratPage = () => {
                   </div>
                 )}
 
-                {/* Status Actions - Hanya untuk Pak RT & Superadmin */}
                 {canUpdateStatus && (
                   <div className="border-t border-gray-200 pt-4">
                     <p className="text-sm font-medium text-gray-700 mb-2">

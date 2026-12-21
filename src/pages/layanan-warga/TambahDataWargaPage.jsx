@@ -36,6 +36,17 @@ const LEVEL_AKSES_OPTIONS = [
   "Warga",
 ]
 
+const PENDIDIKAN_TERAKHIR_OPTIONS = [
+  "SD",
+  "SMP",
+  "SMA Sederajat",
+  "Diploma",
+  "Sarjana",
+  "Magister",
+  "Doktor",
+  "Profesor",
+]
+
 const PENGURUS_AKUN_ROLES = new Set(["ketua rt", "sekretaris rt"])
 
 const normalizeRole = (val) =>
@@ -210,6 +221,7 @@ const createInitialFormData = () => ({
   tempat_lahir: "",
   tanggal_lahir: "",
   agama: "Islam",
+  pendidikan_terakhir: "",
   pekerjaan: "",
   no_telepon: "+62",
   username: "",
@@ -876,6 +888,7 @@ const TambahDataWargaPage = () => {
       tanggal_terbit_kk:
         autofill.tanggal_terbit_kk || formData.tanggal_terbit_kk,
       status_kependudukan: lockedStatusPenduduk,
+      pendidikan_terakhir: String(formData.pendidikan_terakhir || "").trim(),
       id_warga: resolvedIdWarga,
       level_akses: finalLevel,
       password: finalPassword,
@@ -912,7 +925,7 @@ const TambahDataWargaPage = () => {
 
         Swal.fire({
           title: "Berhasil",
-          text: "Data warga berhasil diperbarui",
+          text: "Data Keluarga berhasil diperbarui",
           icon: "success",
           customClass: { popup: "max-h-screen overflow-y-auto" },
         })
@@ -944,7 +957,7 @@ const TambahDataWargaPage = () => {
 
         Swal.fire({
           title: "Berhasil",
-          text: "Data warga berhasil ditambahkan",
+          text: "Data Keluarga berhasil ditambahkan",
           icon: "success",
           customClass: { popup: "max-h-screen overflow-y-auto" },
         })
@@ -1006,6 +1019,7 @@ const TambahDataWargaPage = () => {
         no_kk: autofill.no_kk || warga.no_kk || loginNoKK,
         tanggal_terbit_kk:
           autofill.tanggal_terbit_kk || warga.tanggal_terbit_kk || "",
+        pendidikan_terakhir: warga.pendidikan_terakhir || "",
         level_akses:
           warga.level_akses ||
           matchedUser?.level_akun ||
@@ -1042,7 +1056,7 @@ const TambahDataWargaPage = () => {
         await deleteWarga(warga.id)
         Swal.fire({
           title: "Berhasil",
-          text: "Data warga berhasil dihapus",
+          text: "Data Keluarga berhasil dihapus",
           icon: "success",
           customClass: { popup: "max-h-screen overflow-y-auto" },
         })
@@ -1090,6 +1104,7 @@ const TambahDataWargaPage = () => {
       no_kk: userKKInfo.no_kk !== "-" ? userKKInfo.no_kk : loginNoKK || "-",
       status_kependudukan: warga.status_kependudukan || lockedStatusPenduduk,
       status_hubungan_keluarga: getHubunganKeluargaValue(warga) || "-",
+      pendidikan_terakhir: warga.pendidikan_terakhir || "-",
       pekerjaan: warga.pekerjaan || "-",
     })
     setShowDetailModal(true)
@@ -1102,7 +1117,7 @@ const TambahDataWargaPage = () => {
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Tambah Data Warga</title>
+          <title>Tambah Data Keluarga</title>
           <style>
             body { font-family: Arial, sans-serif; margin: 20px; }
             table { width: 100%; border-collapse: collapse; margin-top: 16px; }
@@ -1129,6 +1144,7 @@ const TambahDataWargaPage = () => {
                 <th>Nama</th>
                 <th>Jenis Kelamin</th>
                 <th>NIK</th>
+                <th>Pendidikan Terakhir</th>
                 <th>No Telepon</th>
                 <th>Status Keluarga</th>
               </tr>
@@ -1143,6 +1159,7 @@ const TambahDataWargaPage = () => {
                   <td>${warga.nama || "-"}</td>
                   <td>${warga.jenis_kelamin || "-"}</td>
                   <td>${warga.nik || "-"}</td>
+                  <td>${warga.pendidikan_terakhir || "-"}</td>
                   <td>${warga.no_telepon || "-"}</td>
                   <td>${getHubunganKeluargaValue(warga) || "-"}</td>
                 </tr>
@@ -1169,14 +1186,15 @@ const TambahDataWargaPage = () => {
       Nama: warga.nama || "-",
       "Jenis Kelamin": warga.jenis_kelamin || "-",
       NIK: warga.nik || "-",
+      "Pendidikan Terakhir": warga.pendidikan_terakhir || "-",
       "No Telepon": warga.no_telepon || "-",
       "Status Keluarga": getHubunganKeluargaValue(warga) || "-",
     }))
 
     const ws = XLSX.utils.json_to_sheet(exportData)
     const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, "Data Warga")
-    XLSX.writeFile(wb, "tambah_data_warga.xlsx")
+    XLSX.utils.book_append_sheet(wb, ws, "Data Keluarga")
+    XLSX.writeFile(wb, "tambah_data_keluarga.xlsx")
   }
 
   return (
@@ -1185,7 +1203,7 @@ const TambahDataWargaPage = () => {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">
-            Tambah Data Warga
+            Tambah Data Keluarga
           </h1>
           <p className="text-gray-600">
             Kelola anggota keluarga sesuai No. KK akun yang login
@@ -1286,21 +1304,6 @@ const TambahDataWargaPage = () => {
               <option value="Penduduk Tidak Tetap">Penduduk Tidak Tetap</option>
             </select>
           </div>
-
-          {/* <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
-              Status Warga
-            </label>
-            <select
-              value={statusWarga}
-              onChange={(e) => setStatusWarga(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-            >
-              <option value="Keseluruhan">Keseluruhan</option>
-              <option value="Aktif">Aktif</option>
-              <option value="Tidak Aktif">Tidak Aktif</option>
-            </select>
-          </div> */}
         </div>
 
         <div className="flex flex-col sm:flex-row gap-4">
@@ -1312,7 +1315,7 @@ const TambahDataWargaPage = () => {
               />
               <input
                 type="text"
-                placeholder="Cari data warga..."
+                placeholder="Cari data keluarga..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
@@ -1461,7 +1464,7 @@ const TambahDataWargaPage = () => {
                       className="px-4 py-8 text-center text-sm text-gray-500"
                     >
                       {loginNoKK
-                        ? `Tidak ada data warga dengan No. KK ${loginNoKK}.`
+                        ? `Tidak ada data keluarga dengan No. KK ${loginNoKK}.`
                         : "No. KK pada akun login tidak ditemukan."}
                     </td>
                   </tr>
@@ -1636,7 +1639,7 @@ const TambahDataWargaPage = () => {
               <div className="p-6">
                 <div className="flex justify-between items-center mb-6">
                   <h2 className="text-xl font-bold text-gray-900">
-                    {editingWarga ? "Edit Data Warga" : "Tambah Data Warga"}
+                    {editingWarga ? "Edit Data Keluarga" : "Tambah Data Keluarga"}
                   </h2>
                   <button
                     type="button"
@@ -1769,7 +1772,7 @@ const TambahDataWargaPage = () => {
                   </div>
 
                   {/* ================= DATA WARGA ================= */}
-                  <h2 className="font-bold">DATA WARGA</h2>
+                  <h2 className="font-bold">DATA KELUARGA</h2>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-sm">Nama *</label>
@@ -1846,6 +1849,23 @@ const TambahDataWargaPage = () => {
                         <option value="Budha">Budha</option>
                         <option value="Kepercayaan">Kepercayaan</option>
                         <option value="Lain-Lain">Lain-Lain</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-sm">Pendidikan Terakhir *</label>
+                      <select
+                        name="pendidikan_terakhir"
+                        value={formData.pendidikan_terakhir}
+                        onChange={handleInputChange}
+                        required
+                        className="w-full border px-3 py-2 bg-white"
+                      >
+                        <option value="">Pilih</option>
+                        {PENDIDIKAN_TERAKHIR_OPTIONS.map((pendidikan) => (
+                          <option key={pendidikan} value={pendidikan}>
+                            {pendidikan}
+                          </option>
+                        ))}
                       </select>
                     </div>
                     <div>
@@ -2159,7 +2179,7 @@ const TambahDataWargaPage = () => {
               <div className="p-6">
                 <div className="flex justify-between items-center mb-6">
                   <h2 className="text-xl font-bold text-gray-900">
-                    Detail Data Warga
+                    Detail Data Keluarga
                   </h2>
                   <button
                     type="button"
@@ -2199,6 +2219,10 @@ const TambahDataWargaPage = () => {
                     <strong>Tempat / Tanggal Lahir:</strong>{" "}
                     {selectedWarga.tempat_lahir || "-"},{" "}
                     {selectedWarga.tanggal_lahir || "-"}
+                  </p>
+                  <p>
+                    <strong>Pendidikan Terakhir:</strong>{" "}
+                    {selectedWarga.pendidikan_terakhir || "-"}
                   </p>
                   <p>
                     <strong>No Telepon:</strong>{" "}
