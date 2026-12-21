@@ -25,7 +25,7 @@ import { validateUserSubscription } from "../utils/clientUtils";
 // Session & inactivity management utilities
 const SESSION_KEY = "sirtu_session";
 const DEFAULT_WEBSITE_URL = "https://www.0508padangsari.or.id/";
-const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000; // 5 menit tanpa interaksi
+const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000; // 5 menit tanpa interaksi
 const ACTIVITY_SYNC_THROTTLE_MS = 15 * 1000; // Sync ke Firestore maks tiap 15 detik
 const INTERACTION_CHECK_INTERVAL_MS = 10 * 1000; // Cek tiap 10 detik
 
