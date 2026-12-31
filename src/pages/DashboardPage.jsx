@@ -704,6 +704,52 @@ const DashboardPage = () => {
 
       {/* Ringkasan Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+        {/* Hunian */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, delay: 0.12 }}
+          className="bg-white rounded-lg shadow-sm p-6 border border-gray-100"
+        >
+          <div className="flex items-start justify-between">
+            <div className="space-y-1.5 w-full">
+              <p className="text-sm font-semibold text-gray-600">Hunian :</p>
+              <p className="text-sm text-gray-700">
+                Jumlah rumah terdata :{" "}
+                <span className="text-lg font-bold text-gray-900">
+                  {loadingStats ? "..." : `${metrics.jml_hunian} rumah`}
+                </span>
+              </p>
+              <div className="pt-2 space-y-1 text-sm text-gray-700">
+                <p className="font-semibold text-gray-600">Peruntukan :</p>
+                <div className="flex justify-between pr-2">
+                  <span>Tempat Tinggal</span>
+                  <span className="font-semibold">
+                    {loadingStats
+                      ? "..."
+                      : `${metrics.peruntuk_tempat_tinggal} rumah`}
+                  </span>
+                </div>
+                <div className="flex justify-between pr-2">
+                  <span>Kos</span>
+                  <span className="font-semibold">
+                    {loadingStats ? "..." : `${metrics.peruntuk_kost} rumah`}
+                  </span>
+                </div>
+                <div className="flex justify-between pr-2">
+                  <span>Kantor</span>
+                  <span className="font-semibold">
+                    {loadingStats ? "..." : `${metrics.peruntuk_kantor} rumah`}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <div className="bg-amber-500 p-3 rounded-lg shrink-0">
+              <Building2 className="w-6 h-6 text-white" />
+            </div>
+          </div>
+        </motion.div>
+
         {/* Total Kepala Keluarga */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -772,52 +818,6 @@ const DashboardPage = () => {
             </div>
             <div className="bg-blue-500 p-3 rounded-lg">
               <Users className="w-6 h-6 text-white" />
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Hunian */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, delay: 0.12 }}
-          className="bg-white rounded-lg shadow-sm p-6 border border-gray-100"
-        >
-          <div className="flex items-start justify-between">
-            <div className="space-y-1.5 w-full">
-              <p className="text-sm font-semibold text-gray-600">Hunian :</p>
-              <p className="text-sm text-gray-700">
-                Jumlah rumah terdata :{" "}
-                <span className="text-lg font-bold text-gray-900">
-                  {loadingStats ? "..." : `${metrics.jml_hunian} rumah`}
-                </span>
-              </p>
-              <div className="pt-2 space-y-1 text-sm text-gray-700">
-                <p className="font-semibold text-gray-600">Peruntukan :</p>
-                <div className="flex justify-between pr-2">
-                  <span>Tempat Tinggal</span>
-                  <span className="font-semibold">
-                    {loadingStats
-                      ? "..."
-                      : `${metrics.peruntuk_tempat_tinggal} rumah`}
-                  </span>
-                </div>
-                <div className="flex justify-between pr-2">
-                  <span>Kos</span>
-                  <span className="font-semibold">
-                    {loadingStats ? "..." : `${metrics.peruntuk_kost} rumah`}
-                  </span>
-                </div>
-                <div className="flex justify-between pr-2">
-                  <span>Kantor</span>
-                  <span className="font-semibold">
-                    {loadingStats ? "..." : `${metrics.peruntuk_kantor} rumah`}
-                  </span>
-                </div>
-              </div>
-            </div>
-            <div className="bg-amber-500 p-3 rounded-lg shrink-0">
-              <Building2 className="w-6 h-6 text-white" />
             </div>
           </div>
         </motion.div>
