@@ -73,6 +73,17 @@ const iconMap = {
   Info,
 };
 
+const normalizeMenuKey = (val) => {
+  if (val === null || val === undefined) return "";
+  const raw = String(val).trim();
+  if (!raw || raw === "-" || raw.toLowerCase() === "null") return "";
+  const num = Number.parseFloat(raw);
+  if (Number.isFinite(num)) {
+    return num.toFixed(2);
+  }
+  return raw;
+};
+
 const normalizePermKey = (key) =>
   String(key || "")
     .trim()
@@ -131,6 +142,22 @@ const Sidebar = () => {
     state?.permissions || {}
   );
   const [permissionsReady, setPermissionsReady] = useState(false);
+
+  const loginModeActive = useMemo(() => {
+    const fromState = state?.auth?.loginModeActive || state?.user?.loginModeActive;
+    if (fromState) return String(fromState).toLowerCase();
+    if (typeof window !== "undefined") {
+      try {
+        const parsed = JSON.parse(localStorage.getItem("app_user") || "{}");
+        if (parsed?.loginModeActive) {
+          return String(parsed.loginModeActive).toLowerCase();
+        }
+      } catch (_) {
+        // abaikan error parse
+      }
+    }
+    return "user";
+  }, [state?.auth?.loginModeActive, state?.user?.loginModeActive]);
 
   const userLevel = useMemo(() => {
     const fromAuth = state?.auth?.userLevel;
@@ -211,10 +238,13 @@ const Sidebar = () => {
     if (!modules || modules.length === 0) return [];
 
     const isFullAccess = userLevel === "superadmin";
+    const isClientMode = loginModeActive === "client" || userLevel === "client";
 
     const isChildAllowedByReportScope = (child, parent) => {
+      if (!isClientMode) return true;
+
       const restrictedKeywords = RESTRICTED_REPORT_FILTERS[userLevel];
-      if (!restrictedKeywords) return true;
+      if (!restrictedKeywords || restrictedKeywords.length === 0) return true;
 
       const parentText =
         `${parent?.nama_modul || ""} ${parent?.url || ""}`.toLowerCase();
@@ -223,7 +253,8 @@ const Sidebar = () => {
 
       if (!isUnderPelaporan) return true;
 
-      const childHay = `${child?.nama_modul || ""} ${child?.url || ""}`.toLowerCase();
+      const childHay =
+        `${child?.nama_modul || ""} ${child?.url || ""}`.toLowerCase();
       return restrictedKeywords.some((kw) => childHay.includes(kw));
     };
 
@@ -237,29 +268,31 @@ const Sidebar = () => {
         return permVal;
       }
 
-      const key = String(idMenu ?? "").trim();
-      if (
-        state?.auth?.userPermissions &&
-        typeof state.auth.userPermissions[key] === "boolean"
-      ) {
-        return state.auth.userPermissions[key];
+      const normKey = normalizeMenuKey(idMenu);
+      const rawKey = String(idMenu ?? "").trim();
+      const userPerms = state?.auth?.userPermissions;
+      if (userPerms && typeof userPerms === "object") {
+        if (typeof userPerms[normKey] === "boolean") return userPerms[normKey];
+        if (typeof userPerms[rawKey] === "boolean") return userPerms[rawKey];
       }
 
       return false;
     };
 
-    const parentModules = modules
+    const activeModules = modules.filter(
+      (m) => String(m.status || "").toLowerCase() === "aktif"
+    );
+
+    const parentModules = activeModules
       .filter((m) => {
-        const parentId = String(m.id_parent ?? "").trim();
-        const hasNoParent = !parentId || parentId === "-" || parentId === "null";
-        const isActive = String(m.status || "").toLowerCase() === "aktif";
-        if (!hasNoParent || !isActive) return false;
+        const parentNorm = normalizeMenuKey(m.id_parent);
+        if (parentNorm) return false;
         if (isFullAccess) return true;
 
-        const allowedChildren = modules.filter(
+        const parentNormId = normalizeMenuKey(m.id_menu);
+        const allowedChildren = activeModules.filter(
           (child) =>
-            String(child.id_parent ?? "").trim() === String(m.id_menu ?? "").trim() &&
-            String(child.status || "").toLowerCase() === "aktif" &&
+            normalizeMenuKey(child.id_parent) === parentNormId &&
             hasMenuAccess(child.id_menu) &&
             isChildAllowedByReportScope(child, m)
         );
@@ -271,16 +304,16 @@ const Sidebar = () => {
       );
 
     return parentModules.map((parent) => {
-      const children = modules
-        .filter((m) => {
-          const isChild =
-            String(m.id_parent ?? "").trim() === String(parent.id_menu ?? "").trim();
-          const isActive = String(m.status || "").toLowerCase() === "aktif";
+      const parentNormId = normalizeMenuKey(parent.id_menu);
+
+      const children = activeModules
+        .filter((child) => {
+          const isChild = normalizeMenuKey(child.id_parent) === parentNormId;
+          if (!isChild) return false;
+          if (isFullAccess) return true;
           return (
-            isChild &&
-            isActive &&
-            (isFullAccess ||
-              (hasMenuAccess(m.id_menu) && isChildAllowedByReportScope(m, parent)))
+            hasMenuAccess(child.id_menu) &&
+            isChildAllowedByReportScope(child, parent)
           );
         })
         .sort(
@@ -307,6 +340,7 @@ const Sidebar = () => {
     permissionsReady,
     state?.auth?.userPermissions,
     userLevel,
+    loginModeActive,
   ]);
 
   const [expandedMenus, setExpandedMenus] = useState(["1.00", "2.00"]);

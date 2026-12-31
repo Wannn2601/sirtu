@@ -98,12 +98,51 @@ const normalizeKategori = (rawKategori) => {
 const resolveWargaKategori = (warga) =>
   normalizeKategori(warga?.kategori || warga?.kategori_akun);
 
+const parseBulanBerlaku = (rate) => {
+  const raw = String(rate?.bulan_berlaku || "").trim();
+  if (raw.includes("-")) {
+    const [p1, p2] = raw.split("-").map((s) => Number.parseInt(s, 10));
+    if (Number.isFinite(p1) && Number.isFinite(p2)) {
+      if (p1 >= 1 && p1 <= 12 && p2 >= 1900) {
+        return { bulan: p1, tahun: p2 };
+      }
+      if (p1 >= 1900 && p2 >= 1 && p2 <= 12) {
+        return { bulan: p2, tahun: p1 };
+      }
+    }
+  }
+
+  const bulan = Number.parseInt(rate?.bulan, 10);
+  const tahun = Number.parseInt(rate?.tahun, 10);
+  if (
+    Number.isFinite(bulan) &&
+    Number.isFinite(tahun) &&
+    bulan >= 1 &&
+    bulan <= 12
+  ) {
+    return { bulan, tahun };
+  }
+
+  return null;
+};
+
 const resolveWargaPhone = (warga) =>
   String(
     warga?.no_hp ||
       warga?.whatsapp ||
       warga?.telepon ||
       warga?.no_telepon ||
+      ""
+  ).trim();
+
+const resolveBendaharaPhone = (pengurus) =>
+  String(
+    pengurus?.no_hp ||
+      pengurus?.no_wa ||
+      pengurus?.whatsapp ||
+      pengurus?.telepon ||
+      pengurus?.no_telepon ||
+      pengurus?.nomor_hp ||
       ""
   ).trim();
 
@@ -152,13 +191,14 @@ const SetAutoReminderPage = () => {
   const [rewardData, setRewardData] = useState([]);
   const [keringananData, setKeringananData] = useState([]);
   const [iurRates, setIurRates] = useState([]);
+  const [pengurusList, setPengurusList] = useState([]);
   const [userData, setUserData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [savingSchedule, setSavingSchedule] = useState(false);
 
   const [selectedYear, setSelectedYear] = useState(now.getFullYear());
-  const [selectedMonthIndex, setSelectedMonthIndex] = useState(now.getMonth()); // 0..11
+  const [selectedMonthIndex, setSelectedMonthIndex] = useState(now.getMonth());
   const [reminderDate, setReminderDate] = useState(getTodayDateStr());
   const [reminderTime, setReminderTime] = useState("08:00");
   const [autoEnabled, setAutoEnabled] = useState(true);
@@ -175,15 +215,23 @@ const SetAutoReminderPage = () => {
       setLoading(true);
       const userId = localStorage.getItem("userId") || "1";
 
-      const [kkResult, rewards, keringanan, rates, schedules, usersList] =
-        await Promise.all([
-          firestoreService.getAll("kkData"),
-          firestoreService.getAll("rewardSadarIW"),
-          firestoreService.getAll("keringananIUR"),
-          firestoreService.getAll("iurRates"),
-          firestoreService.getAll("autoReminderSchedule").catch(() => []),
-          firestoreService.getAll("users").catch(() => []),
-        ]);
+      const [
+        kkResult,
+        rewards,
+        keringanan,
+        rates,
+        pengurusRes,
+        schedules,
+        usersList,
+      ] = await Promise.all([
+        firestoreService.getAll("kkData"),
+        firestoreService.getAll("rewardSadarIW"),
+        firestoreService.getAll("keringananIUR"),
+        firestoreService.getAll("iurRates"),
+        firestoreService.getAll("pengurusRT").catch(() => []),
+        firestoreService.getAll("autoReminderSchedule").catch(() => []),
+        firestoreService.getAll("users").catch(() => []),
+      ]);
 
       const currentUser =
         (usersList || []).find((u) => u.id?.toString() === userId) ||
@@ -197,6 +245,7 @@ const SetAutoReminderPage = () => {
       setRewardData(rewards || []);
       setKeringananData(keringanan || []);
       setIurRates(rates || []);
+      setPengurusList(pengurusRes || []);
 
       if (Array.isArray(schedules) && schedules.length > 0) {
         const sorted = [...schedules].sort((a, b) => {
@@ -236,6 +285,33 @@ const SetAutoReminderPage = () => {
     loadAllData();
   }, []);
 
+  const bendaharaInfo = useMemo(() => {
+    const bendahara =
+      (pengurusList || []).find(
+        (p) =>
+          p.status?.toLowerCase() === "aktif" &&
+          p.jabatan?.toLowerCase().includes("bendahara")
+      ) ||
+      (pengurusList || []).find((p) =>
+        p.jabatan?.toLowerCase().includes("bendahara")
+      ) ||
+      null;
+
+    const nama = bendahara?.nama_warga || bendahara?.nama || "";
+    const noHp = resolveBendaharaPhone(bendahara);
+
+    let kontakText = "hubungi bendahara";
+    if (nama && noHp) {
+      kontakText = `hubungi bendahara (${nama} - ${noHp})`;
+    } else if (noHp) {
+      kontakText = `hubungi bendahara (${noHp})`;
+    } else if (nama) {
+      kontakText = `hubungi bendahara (${nama})`;
+    }
+
+    return { nama, noHp, kontakText };
+  }, [pengurusList]);
+
   const pickRateForKategori = (candidates, kategori) => {
     if (!Array.isArray(candidates) || candidates.length === 0) return null;
     const targetCat = normalizeKategori(kategori).toLowerCase();
@@ -256,44 +332,38 @@ const SetAutoReminderPage = () => {
 
   const getNominalForMonth = (monthKey, year, kategori = DEFAULT_KATEGORI) => {
     const monthIndex = MONTH_KEYS.indexOf(monthKey) + 1;
-    const key = `${monthIndex}-${year}`;
-    const keyZeroPad = `${String(monthIndex).padStart(2, "0")}-${year}`;
-
-    const matchingRates = iurRates.filter((r) => {
-      const formatted = (r.bulan_berlaku || "").replace(/^(\d{1})-/, "$1-");
-      return (
-        formatted === key ||
-        formatted === keyZeroPad ||
-        (Number(r.bulan) === monthIndex && Number(r.tahun) === year)
-      );
-    });
-
-    let rate = pickRateForKategori(matchingRates, kategori);
-
-    if (!rate && iurRates.length > 0) {
-      const sortedRates = [...iurRates].sort((a, b) => {
-        const [mA, yA] = (a.bulan_berlaku || "1-2026").split("-").map(Number);
-        const [mB, yB] = (b.bulan_berlaku || "1-2026").split("-").map(Number);
-        return yA * 12 + mA - (yB * 12 + mB);
-      });
-
-      const validRates = sortedRates.filter((r) => {
-        const [m, y] = (r.bulan_berlaku || "1-2026").split("-").map(Number);
-        return y * 12 + m <= year * 12 + monthIndex;
-      });
-
-      if (validRates.length > 0) {
-        const maxYM = validRates[validRates.length - 1].bulan_berlaku;
-        const sameMonthPool = validRates.filter(
-          (r) => r.bulan_berlaku === maxYM
-        );
-        rate = pickRateForKategori(sameMonthPool, kategori);
-      } else {
-        rate = pickRateForKategori(sortedRates, kategori);
-      }
+    if (monthIndex <= 0 || !Array.isArray(iurRates) || iurRates.length === 0) {
+      return 0;
     }
 
-    return rate ? Number(rate.besaran_iuran) || 0 : 15000;
+    const ratesInYear = iurRates
+      .map((rate) => ({ rate, parsed: parseBulanBerlaku(rate) }))
+      .filter(
+        ({ parsed }) =>
+          parsed &&
+          parsed.tahun === Number(year) &&
+          parsed.bulan <= monthIndex
+      )
+      .sort((a, b) => {
+        if (b.parsed.bulan !== a.parsed.bulan) {
+          return b.parsed.bulan - a.parsed.bulan;
+        }
+        const timeA = Date.parse(a.rate.updatedAt || a.rate.createdAt || 0) || 0;
+        const timeB = Date.parse(b.rate.updatedAt || b.rate.createdAt || 0) || 0;
+        return timeB - timeA;
+      });
+
+    if (ratesInYear.length === 0) {
+      return 0;
+    }
+
+    const latestMonth = ratesInYear[0].parsed.bulan;
+    const latestMonthCandidates = ratesInYear
+      .filter((entry) => entry.parsed.bulan === latestMonth)
+      .map((entry) => entry.rate);
+
+    const selectedRate = pickRateForKategori(latestMonthCandidates, kategori);
+    return selectedRate ? Number(selectedRate.besaran_iuran) || 0 : 0;
   };
 
   function expandRange(startKey, endKey) {
@@ -388,7 +458,6 @@ const SetAutoReminderPage = () => {
     }
   };
 
-  // Hitung tunggakan mulai dari Januari tahun buku terpilih sampai dengan bulan penagihan
   const wargaTunggakanList = useMemo(() => {
     if (!Array.isArray(wargaData)) return [];
 
@@ -422,6 +491,10 @@ const SetAutoReminderPage = () => {
       targetMonths.forEach((monthKey, idx) => {
         const raw = w[`payments_${selectedYear}`]?.[monthKey] || null;
         const nominalRate = getNominalForMonth(monthKey, selectedYear, kategori);
+
+        if (nominalRate <= 0) {
+          return;
+        }
 
         const adj = getAdjustedPaymentStatus(
           w,
@@ -478,7 +551,9 @@ const SetAutoReminderPage = () => {
       const bulanLabel = MONTH_LABELS_ID[maxMonthIdx] || "Desember";
       const pesanWa = `Izin reminder pembayaran IPL. Berdasarkan pencatatan keuangan s.d. ${bulanLabel} ${selectedYear} Bpk/Ibu ${nama} terdapat kewajiban IPL RT ${rtVal} RW ${rwVal} KEL.${kelurahanVal} sebesar Rp. ${formatNominalPlain(
         totalTunggakan
-      )},-. Mohon berkenan segera melakukan pembayaran, hubungi bendahara untuk info lebih lanjut. Abaikan pesan ini, jika Bapak/Ibu/Sdr sudah melakukan pembayaran. Terima kasih.`;
+      )},-. Mohon berkenan segera melakukan pembayaran, ${
+        bendaharaInfo.kontakText
+      } untuk info lebih lanjut. Abaikan pesan ini, jika Bapak/Ibu/Sdr sudah melakukan pembayaran. Terima kasih.`;
 
       return {
         id: w.id,
@@ -502,9 +577,20 @@ const SetAutoReminderPage = () => {
     rewardData,
     keringananData,
     iurRates,
+    bendaharaInfo,
   ]);
 
-  // Bersihkan pilihan jika ada warga yang tidak punya nomor WA
+  const hasConfiguredRatesForYear = useMemo(() => {
+    return (iurRates || []).some((r) => {
+      const parsed = parseBulanBerlaku(r);
+      return (
+        parsed &&
+        parsed.tahun === Number(selectedYear) &&
+        (Number(r.besaran_iuran) || 0) > 0
+      );
+    });
+  }, [iurRates, selectedYear]);
+
   useEffect(() => {
     setSelectedWargaIds((prev) =>
       prev.filter((id) => {
@@ -735,9 +821,16 @@ const SetAutoReminderPage = () => {
     }
   };
 
-  // Cek otomatis bila sudah masuk tanggal & jam penagihan yang di-set
   useEffect(() => {
-    if (loading || !autoEnabled || !reminderDate || !reminderTime) return;
+    if (
+      loading ||
+      !autoEnabled ||
+      !reminderDate ||
+      !reminderTime ||
+      !hasConfiguredRatesForYear
+    ) {
+      return;
+    }
 
     const checkSchedule = async () => {
       const currentDateStr = getTodayDateStr();
@@ -768,6 +861,7 @@ const SetAutoReminderPage = () => {
     autoEnabled,
     reminderDate,
     reminderTime,
+    hasConfiguredRatesForYear,
     wargaTunggakanList,
   ]);
 
@@ -991,7 +1085,7 @@ const SetAutoReminderPage = () => {
             </select>
           </div>
 
-          <div className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5">
+          <label className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 cursor-pointer">
             <span className="text-xs font-semibold text-slate-700">
               Auto Kirim Jadwal
             </span>
@@ -999,15 +1093,30 @@ const SetAutoReminderPage = () => {
               type="checkbox"
               checked={autoEnabled}
               onChange={(e) => setAutoEnabled(e.target.checked)}
-              className="w-4 h-4 accent-indigo-600 cursor-pointer rounded"
+              className="h-4 w-4 accent-indigo-600"
             />
-          </div>
+          </label>
         </div>
+
+        <div className="text-xs text-slate-500">
+          Kontak bendahara pada pesan:{" "}
+          <span className="font-semibold text-slate-700">
+            {bendaharaInfo.nama || "[Nama Bendahara]"} ·{" "}
+            {bendaharaInfo.noHp || "-"}
+          </span>
+        </div>
+
+        {!hasConfiguredRatesForYear && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl px-4 py-2.5 text-xs font-medium">
+            Set iuran untuk tahun {selectedYear} belum tersedia di{" "}
+            <code>iurRates</code>. Tagihan otomatis dihitung Rp 0.
+          </div>
+        )}
       </div>
 
-      {/* Card Jumlah Tunggakan Total dari Warga */}
+      {/* Ringkasan */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex items-center justify-between">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Jumlah Tunggakan Total Warga
@@ -1015,67 +1124,67 @@ const SetAutoReminderPage = () => {
             <p className="text-2xl font-extrabold text-rose-600 mt-1">
               {formatRupiah(totalTunggakanKeseluruhan)}
             </p>
-            <p className="text-xs text-slate-500 mt-1">
-              Periode: Jan – {MONTH_LABELS_ID[selectedMonthIndex]} {selectedYear}
+            <p className="text-xs text-slate-400 mt-1">
+              Periode: Jan — {MONTH_LABELS_ID[selectedMonthIndex]} {selectedYear}
             </p>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-600">
-            <BellRing className="w-6 h-6" />
+          <div className="w-11 h-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
+            <BellRing className="w-5 h-5" />
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex items-center justify-between">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Warga Memiliki Tunggakan
             </p>
             <p className="text-2xl font-extrabold text-slate-900 mt-1">
               {jumlahWargaMenunggak}{" "}
-              <span className="text-sm font-medium text-slate-500">
+              <span className="text-sm font-medium text-slate-400">
                 / {wargaTunggakanList.length} warga
               </span>
             </p>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-xs text-slate-400 mt-1">
               Ber-No. WA & siap menerima reminder
             </p>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
-            <CheckCircle2 className="w-6 h-6" />
+          <div className="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+            <CheckCircle2 className="w-5 h-5" />
           </div>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex items-center justify-between">
+        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Jadwal Pengiriman Terpasang
             </p>
-            <p className="text-lg font-bold text-slate-900 mt-1">
-              {reminderDate || "-"} · {reminderTime || "-"} WIB
+            <p className="text-xl font-extrabold text-slate-900 mt-1">
+              {reminderDate} · {reminderTime} WIB
             </p>
-            <p className="text-xs mt-1">
-              {autoEnabled ? (
-                <span className="text-emerald-600 font-semibold">
-                  Aktif (otomatis kirim saat masuk waktu)
-                </span>
-              ) : (
-                <span className="text-slate-400 font-medium">Nonaktif</span>
-              )}
+            <p
+              className={`text-xs font-semibold mt-1 ${
+                autoEnabled ? "text-emerald-600" : "text-slate-400"
+              }`}
+            >
+              {autoEnabled
+                ? "Aktif (otomatis kirim saat masuk waktu)"
+                : "Nonaktif"}
             </p>
           </div>
-          <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
-            <Clock className="w-6 h-6" />
+          <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+            <Clock className="w-5 h-5" />
           </div>
         </div>
       </div>
 
-      {/* Tabel List (Pilih, No, Nama, Alamat, Jumlah Tunggakan, Aksi) */}
+      {/* Daftar Tunggakan Warga */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-slate-800">
+            <h2 className="text-base font-bold text-slate-900">
               Daftar Tunggakan Warga
             </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-500">
               Dihitung dari awal tahun buku {selectedYear} sampai dengan{" "}
               {MONTH_LABELS_ID[selectedMonthIndex]} {selectedYear}
             </p>
@@ -1085,194 +1194,133 @@ const SetAutoReminderPage = () => {
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Cari nama atau alamat..."
               value={searchTerm}
               onChange={(e) => {
                 setSearchTerm(e.target.value);
                 setCurrentPage(1);
               }}
+              placeholder="Cari nama atau alamat..."
               className="w-full pl-9 pr-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="min-w-full border-collapse bg-white text-left text-sm">
-            <thead>
-              <tr className="bg-slate-900 text-white text-xs uppercase tracking-wider">
-                <th className="px-3 py-3 text-center w-12 border-r border-slate-700">
+          <table className="min-w-full text-sm text-left">
+            <thead className="bg-slate-900 text-white text-xs uppercase">
+              <tr>
+                <th className="px-3 py-3 w-10 text-center">
                   <input
                     type="checkbox"
                     checked={isAllPageSelected}
-                    disabled={selectablePageIds.length === 0}
                     onChange={handleToggleSelectAllPage}
-                    title="Pilih warga ber-No. WA di halaman ini"
-                    className="w-4 h-4 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 accent-blue-600 rounded"
+                    className="h-4 w-4 accent-indigo-500 cursor-pointer"
                   />
                 </th>
-                <th className="px-4 py-3 text-center w-16 border-r border-slate-700">
-                  No
-                </th>
-                <th className="px-4 py-3 border-r border-slate-700 min-w-[180px]">
-                  Nama
-                </th>
-                <th className="px-4 py-3 border-r border-slate-700 min-w-[260px]">
-                  Alamat
-                </th>
-                <th className="px-4 py-3 text-right border-r border-slate-700 min-w-[160px]">
-                  Jumlah Tunggakan
-                </th>
-                <th className="px-4 py-3 text-center min-w-[130px]">Aksi</th>
+                <th className="px-3 py-3">No</th>
+                <th className="px-4 py-3">Nama KK</th>
+                <th className="px-4 py-3">Alamat</th>
+                <th className="px-4 py-3">No. WA</th>
+                <th className="px-4 py-3">Bulan Menunggak</th>
+                <th className="px-4 py-3 text-right">Total Tunggakan</th>
+                <th className="px-4 py-3 text-center">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 text-slate-700">
               {paginatedWarga.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={6}
-                    className="px-4 py-8 text-center text-slate-500 text-sm"
+                    colSpan={8}
+                    className="px-4 py-8 text-center text-slate-400"
                   >
                     Tidak ada data warga yang cocok.
                   </td>
                 </tr>
               ) : (
-                paginatedWarga.map((item, idx) => {
-                  const isChecked =
-                    item.has_phone && selectedWargaIds.includes(item.id);
-                  const canSend =
-                    item.has_phone && item.jumlah_tunggakan > 0 && !sending;
-
-                  return (
-                    <tr
-                      key={item.id}
-                      className={
-                        isChecked
-                          ? "bg-blue-50/40"
-                          : "hover:bg-slate-50/80 transition-colors"
-                      }
-                    >
-                      <td className="px-3 py-3 text-center border-r border-slate-200">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          disabled={!item.has_phone}
-                          onChange={() => handleToggleWargaRow(item)}
-                          title={
-                            item.has_phone
-                              ? `Pilih ${item.nama}`
-                              : `${item.nama} belum memiliki No. WA`
-                          }
-                          className="w-4 h-4 cursor-pointer disabled:cursor-not-allowed disabled:opacity-35 accent-blue-600 rounded"
-                        />
-                      </td>
-                      <td className="px-4 py-3 text-center font-medium text-slate-500 border-r border-slate-200">
-                        {startIndex + idx + 1}
-                      </td>
-                      <td className="px-4 py-3 font-semibold text-slate-900 border-r border-slate-200">
-                        <div>{item.nama}</div>
-                        {item.has_phone ? (
-                          <div className="text-[11px] font-normal text-slate-400">
-                            WA: {item.no_hp}
-                          </div>
-                        ) : (
-                          <div className="text-[11px] font-normal text-amber-600">
-                            No. WA belum ada
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600 border-r border-slate-200">
-                        {item.alamat}
-                      </td>
-                      <td
-                        className={`px-4 py-3 text-right font-bold border-r border-slate-200 ${
-                          item.jumlah_tunggakan > 0
-                            ? "text-rose-600 bg-rose-50/30"
-                            : "text-emerald-600"
-                        }`}
+                paginatedWarga.map((item, idx) => (
+                  <tr key={item.id} className="hover:bg-slate-50">
+                    <td className="px-3 py-3 text-center">
+                      <input
+                        type="checkbox"
+                        disabled={!item.has_phone}
+                        checked={selectedWargaIds.includes(item.id)}
+                        onChange={() => handleToggleWargaRow(item)}
+                        className="h-4 w-4 accent-indigo-600 disabled:opacity-40 cursor-pointer"
+                      />
+                    </td>
+                    <td className="px-3 py-3 text-slate-500">
+                      {startIndex + idx + 1}
+                    </td>
+                    <td className="px-4 py-3 font-semibold text-slate-900">
+                      {item.nama}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600">
+                      {item.alamat}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600">
+                      {item.no_hp || "-"}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600">
+                      {item.tunggakan_bulan.length > 0
+                        ? item.tunggakan_bulan.map((b) => b.label).join(", ")
+                        : "-"}
+                    </td>
+                    <td className="px-4 py-3 text-right font-bold text-rose-600">
+                      {formatRupiah(item.jumlah_tunggakan)}
+                    </td>
+                    <td className="px-4 py-3 text-center">
+                      <button
+                        type="button"
+                        disabled={!item.has_phone || item.jumlah_tunggakan <= 0}
+                        onClick={() => handleSendSingleWarga(item)}
+                        className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-xs font-semibold hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                       >
-                        {formatRupiah(item.jumlah_tunggakan)}
-                      </td>
-                      <td className="px-4 py-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => handleSendSingleWarga(item)}
-                          disabled={!canSend}
-                          title={
-                            !item.has_phone
-                              ? "Warga belum memiliki nomor WA"
-                              : item.jumlah_tunggakan <= 0
-                              ? "Tidak ada tunggakan"
-                              : `Kirim WA ke ${item.nama}`
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-semibold cursor-pointer transition-colors"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          Kirim
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
+                        Kirim
+                      </button>
+                    </td>
+                  </tr>
+                ))
               )}
             </tbody>
           </table>
         </div>
 
         {/* Pagination */}
-        <div className="px-5 py-4 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row justify-between items-center gap-3">
-          <div className="flex items-center gap-2 text-sm text-slate-600">
-            <span>Show:</span>
+        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row justify-between items-center gap-3 text-xs text-slate-600">
+          <div className="flex items-center gap-2">
+            <span>Tampilkan</span>
             <select
               value={itemsPerPage}
               onChange={(e) => {
                 setItemsPerPage(Number.parseInt(e.target.value));
                 setCurrentPage(1);
               }}
-              className="px-2.5 py-1 bg-white border border-slate-300 rounded-lg text-sm text-slate-700"
+              className="px-2.5 py-1 bg-white border border-slate-300 rounded-lg"
             >
               <option value={10}>10</option>
               <option value={25}>25</option>
               <option value={50}>50</option>
             </select>
-            <span>data per halaman</span>
-          </div>
-
-          <div className="text-sm text-slate-600">
-            Menampilkan{" "}
-            <span className="font-semibold text-slate-900">
-              {sortedAndFilteredWarga.length > 0 ? startIndex + 1 : 0}
-            </span>{" "}
-            sampai{" "}
-            <span className="font-semibold text-slate-900">
-              {Math.min(
-                startIndex + itemsPerPage,
-                sortedAndFilteredWarga.length
-              )}
-            </span>{" "}
-            dari{" "}
-            <span className="font-semibold text-slate-900">
-              {sortedAndFilteredWarga.length}
-            </span>{" "}
-            data
+            <span>dari {sortedAndFilteredWarga.length} warga</span>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={currentPage <= 1}
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-              disabled={currentPage === 1}
-              className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+              className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg disabled:opacity-40 cursor-pointer"
             >
               Prev
             </button>
-            <span className="text-sm font-semibold text-slate-700 px-2">
+            <span className="font-semibold text-slate-800">
               {currentPage} / {totalPages}
             </span>
             <button
               type="button"
+              disabled={currentPage >= totalPages}
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-              disabled={currentPage === totalPages}
-              className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-700 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+              className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg disabled:opacity-40 cursor-pointer"
             >
               Next
             </button>

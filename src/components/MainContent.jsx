@@ -43,6 +43,7 @@ import KirimBerita from "../pages/eoffice/kirimBerita";
 import SetAutoReminderPage from "../pages/bendahara/SetAutoReminderPage";
 import LaporanTahunanPage from "../pages/eoffice/LaporanTahunanPage";
 import TambahDataWargaPage from "../pages/layanan-warga/TambahDataWargaPage";
+import PelaporanHutangPage from "../pages/pelaporan/PelaporanHutangPage";
 
 const MainContent = () => {
   const location = useLocation();
@@ -297,6 +298,11 @@ const MainContent = () => {
           <Route
             path="/pelaporan/stok-okname-asset"
             element={<StockOpnamePage pageName="Stok Okname Asset" />}
+          />
+
+          <Route
+            path="/pelaporan/pihakkeiii"
+            element={<PelaporanHutangPage pageName="pelpaoran pihak ke 3" />}
           />
 
           {/* Additional specific routes */}
