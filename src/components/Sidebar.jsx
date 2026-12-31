@@ -144,7 +144,8 @@ const Sidebar = () => {
   const [permissionsReady, setPermissionsReady] = useState(false);
 
   const loginModeActive = useMemo(() => {
-    const fromState = state?.auth?.loginModeActive || state?.user?.loginModeActive;
+    const fromState =
+      state?.auth?.loginModeActive || state?.user?.loginModeActive;
     if (fromState) return String(fromState).toLowerCase();
     if (typeof window !== "undefined") {
       try {
@@ -238,6 +239,13 @@ const Sidebar = () => {
     if (!modules || modules.length === 0) return [];
 
     const isFullAccess = userLevel === "superadmin";
+    const hasPermissionDoc =
+      firestorePermissions && Object.keys(firestorePermissions).length > 0;
+
+    if (!isFullAccess && !permissionsReady && !hasPermissionDoc) {
+      return [];
+    }
+
     const isClientMode = loginModeActive === "client" || userLevel === "client";
 
     const isChildAllowedByReportScope = (child, parent) => {
@@ -289,15 +297,8 @@ const Sidebar = () => {
         if (parentNorm) return false;
         if (isFullAccess) return true;
 
-        const parentNormId = normalizeMenuKey(m.id_menu);
-        const allowedChildren = activeModules.filter(
-          (child) =>
-            normalizeMenuKey(child.id_parent) === parentNormId &&
-            hasMenuAccess(child.id_menu) &&
-            isChildAllowedByReportScope(child, m)
-        );
-
-        return hasMenuAccess(m.id_menu) || allowedChildren.length > 0;
+        // Cek permissions parent terlebih dahulu: jika false, sembunyikan parent & submenunya
+        return hasMenuAccess(m.id_menu);
       })
       .sort(
         (a, b) => Number.parseFloat(a.id_menu) - Number.parseFloat(b.id_menu)
